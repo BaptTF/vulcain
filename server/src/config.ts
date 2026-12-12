@@ -7,6 +7,12 @@ export interface WorkspaceDef {
   path: string
 }
 
+export interface McpServerConfig {
+  url: string
+  apiKey?: string
+  headers?: Record<string, string>
+}
+
 export interface VulcainConfig {
   theme: 'dark' | 'light'
   server: { host: string; port: number }
@@ -27,6 +33,7 @@ export interface VulcainConfig {
     }
     webRead?: { method?: 'auto' | 'tavily' | 'camofox' }
     research?: { depth?: 'quick' | 'deep'; maxSources?: number; cacheTtlMinutes?: number; saveToNote?: boolean }
+    mcpServers?: Record<string, McpServerConfig>
   }
 }
 
