@@ -4,6 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "node scripts/copy.mjs"
+    "build": "node scripts/copy.mjs && tsc --target es2022 --module esnext --moduleResolution bundler --types node --skipLibCheck --declaration --outDir dist src/providers.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3"
   }
 }

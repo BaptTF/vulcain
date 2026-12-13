@@ -7,6 +7,7 @@ import { loadConfig } from './config.js'
 import { registerFsApi } from './fs-api.js'
 import { registerWatchApi } from './watch.js'
 import { registerChat } from './chat.js'
+import { registerStudio } from './studio/http.js'
 import { syncPiModels, syncSystemPrompt } from './pisync.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -25,6 +26,7 @@ async function main(): Promise<void> {
   registerFsApi(app)
   registerWatchApi(app)
   registerChat(app)
+  registerStudio(app)
 
   app.setErrorHandler((err, req, reply) => {
     const status = (err as any).statusCode ?? 500

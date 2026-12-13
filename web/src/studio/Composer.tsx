@@ -1,0 +1,90 @@
+import { useEffect, useRef, type RefObject } from 'react'
+import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, X } from 'lucide-react'
+import { gradeName, sessionCount, type Profile, type Support, type Topic } from './api'
+import { counts, gradeOptions, LanguagePick, Picker, withGrade } from './Controls'
+
+interface Props {
+  value: string
+  setValue: (next: string) => void
+  profile: Profile
+  setProfile?: (p: Profile) => void
+  planMode: boolean
+  setPlanMode: (on: boolean) => void
+  onSubmit: () => void
+  openSupports: () => void
+  supports: Support[]
+  onRemove?: (id: string) => void
+  stop?: () => void
+  inputRef: RefObject<HTMLTextAreaElement>
+}
+
+export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, supports, onRemove, stop, inputRef }: Props) {
+  const composing = useRef(false)
+  useEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(200, input.scrollHeight)}px`
+  }, [inputRef, value])
+  const send = () => {
+    if (!stop && value.trim()) onSubmit()
+  }
+  return (
+    <form className={`composer ${planMode ? 'planning' : ''}`} onSubmit={e => { e.preventDefault(); send() }}>
+      {!!supports.length && onRemove && <div className="attachments">{supports.map(s =>
+        <button key={s.id} type="button" onClick={() => onRemove(s.id)} title={`Retirer ${s.title}`}><Paperclip /><span>{s.title}</span><X /></button>
+      )}</div>}
+      <textarea ref={inputRef} aria-label="Votre message" rows={2} value={value} maxLength={6000} readOnly={!!stop}
+        onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey && !composing.current) {
+            e.preventDefault()
+            send()
+          }
+        }}
+        placeholder={setProfile
+          ? planMode ? 'Décrivez la séquence à planifier…' : 'Décrivez votre idée de cours, un thème, une envie…'
+          : planMode ? 'Quelles consignes intégrer au plan ?' : 'Précisez vos idées, posez une question…'}
+        onChange={e => setValue(e.target.value)} />
+      <div className="compose-controls">
+        <button type="button" className={`attach ${supports.length ? 'attached' : ''}`} onClick={openSupports} disabled={!!stop} aria-label="Ajouter un support" title="Joindre un document, un lien ou un extrait">
+          <Paperclip size={19} />{!onRemove && supports.length > 0 && <span>{supports.length}</span>}
+        </button>
+        {setProfile && <div className="profile-controls">
+          <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options={gradeOptions} onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
+            {profile.grade === 'technologique' ? '1re techno' : gradeName[profile.grade]}
+          </Picker>
+          <LanguagePick profile={profile} set={setProfile} />
+          <Picker icon={Clock3} label="Nombre de séances" value={String(profile.count)} options={counts} onChange={n => setProfile({ ...profile, count: +n })} />
+        </div>}
+        <button className="plan-mode" type="button" aria-pressed={planMode} onClick={() => setPlanMode(!planMode)} title="Préparer directement un plan modifiable, sans construire le cours">
+          <ListChecks size={18} />Mode plan<span aria-hidden="true" className="toggle" />
+        </button>
+        {stop ? <button type="button" className="send" aria-label="Arrêter" onClick={stop}><Square size={17} fill="currentColor" /></button>
+          : <button type="submit" className="send" aria-label="Envoyer" disabled={!value.trim()} title={planMode ? 'Proposer un plan' : 'Envoyer'}><ArrowUp size={23} strokeWidth={2.2} /></button>}
+      </div>
+    </form>
+  )
+}
+
+export function Inspiration({ items, onPick, shuffle }: { items: Topic[]; onPick: (topic: Topic) => void; shuffle: () => void }) {
+  return (
+    <section className="ideas">
+      <div className="row-head">
+        <h2>Pour vous inspirer</h2>
+        <button className="ghost" onClick={shuffle}><RefreshCw size={15} />Autres idées</button>
+      </div>
+      <div className="idea-grid">
+        {items.map(item => (
+          <button className="idea" key={item.id} onClick={() => onPick(item)}>
+            <div className="cover"><img src={`/art/${item.id}.svg`} alt="" /></div>
+            <div className="idea-caption">
+              <b>{item.title}<ArrowUpRight size={17} /></b>
+              <span>{gradeName[item.grade]}<i />Axe {item.axes[item.grade === 'seconde' ? 0 : 1]}<i />{sessionCount(item.count)}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}

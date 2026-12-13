@@ -58,7 +58,7 @@ const waitForPdf = async (marker, timeoutMs = 20000) => {
   }
 }
 
-await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+await page.goto(`${BASE}/notes`, { waitUntil: 'domcontentloaded' })
 await page.locator('.topbar .logo').waitFor({ timeout: 15000 })
 
 await putFile('bench.typ', DOC)

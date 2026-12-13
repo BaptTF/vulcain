@@ -4,7 +4,7 @@ Guidance for AI agents and contributors working on the Vulcain codebase.
 
 ## What is Vulcain
 
-Vulcain is a minimal web note-taking editor:
+Vulcain is a lesson preparation workspace for English teachers (`/`) and a note-taking editor (`/notes`):
 
 - **Markdown notes** (Obsidian-style) with a **PDF export** via Typst (WASM in the browser).
 - An **AI agent** wired in through pi's in-process SDK (`@earendil-works/pi-coding-agent`, `createAgentSession`) with a Vercel-AI-SDK streamed chat surfaced by assistant-ui.
@@ -53,8 +53,8 @@ Docker (`npm run test:ui:docker`) is the CI / no-Nix fallback only.
 ```bash
 nix develop --command bash   # Node 22 + Playwright Chromium from nixpkgs
 npm install
-npm run bootstrap            # scaffold ~/.vulcain/config/config.json + skills/, install pi extension
 npm run build                # build pi-ext, server, web
+npm run bootstrap            # scaffold ~/.vulcain/config/config.json + skills/, install pi extension
 npm run dev                  # server :7331 + vite :5173 (open http://localhost:5173)
 npm run lint                 # eslint .
 ```
@@ -64,10 +64,12 @@ npm run lint                 # eslint .
 The e2e test suite requires a running server (start it with the fake chat backend):
 
 ```bash
-VULCAIN_HOME=/tmp/vulcain-test node scripts/bootstrap.mjs
-VULCAIN_HOME=/tmp/vulcain-test VULCAIN_CHAT_BACKEND=fake PI_CODING_AGENT_DIR=/tmp/vulcain-test-pi VULCAIN_PORT=7391 node server/dist/index.js &
-PI_CODING_AGENT_DIR=/tmp/vulcain-test-pi node test/e2e.mjs   # 18 checks: watch + /api/chat streaming/tool_call/commands/reset + SYSTEM.md sync
-node test/web-search.mjs                                      # 19 checks: SearXNG/Tavily parsing, parallel+deep research, cache, camofox fallback
+export VULCAIN_HOME="$(mktemp -d)"
+export PI_CODING_AGENT_DIR="$VULCAIN_HOME/pi" VULCAIN_WORKSPACES="$VULCAIN_HOME/workspaces"
+HOME="$VULCAIN_HOME" node scripts/bootstrap.mjs
+HOME="$VULCAIN_HOME" VULCAIN_CHAT_BACKEND=fake VULCAIN_PORT=7391 node server/dist/index.js &
+PORT=7391 node test/e2e.mjs   # 41 checks: watch + /api/chat streaming/tool_call/commands/reset + SYSTEM.md sync
+node test/web-search.mjs      # 27 checks: SearXNG/Tavily parsing, parallel+deep research, cache, camofox fallback
 ```
 
 `VULCAIN_CHAT_BACKEND=fake` selects a scripted in-process chat backend (echo + tool call) so tests run without a real pi/LLM. Without it, the server uses the real pi SDK in-process.
@@ -110,7 +112,7 @@ These rules apply to every contribution. Violations are treated as review blocke
    Every commit message must follow the [Conventional Commits](https://www.conventionalcommits.org/) spec: `type(scope): subject`, e.g. `feat(server): add workspace fs API`, `fix(web): stream tool calls`, `chore: bump deps`. Common types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `build`, `ci`, `style`.
 
 3. **Respect the DRY principle.**
-   Do not repeat yourself. Extract shared logic into reusable modules/functions instead of duplicating code. If a pattern appears a second time, refactor it into a shared helper. Keep the single source of truth (e.g. config lives in `~/.vulcain/config.json`) and reference it rather than duplicating values.
+   Do not repeat yourself. Extract shared logic into reusable modules/functions instead of duplicating code. If a pattern appears a second time, refactor it into a shared helper. Keep the single source of truth (e.g. config lives in `~/.vulcain/config/config.json`) and reference it rather than duplicating values.
 
 4. **Test your changes.**
    Any functional change must be accompanied by tests. The project uses `node test/e2e.mjs` (requires a running server) for backend/bridge coverage, `node test/web-search.mjs` for the search providers/research orchestration, and `test/ui` for the frontend. Update existing tests and add new ones covering the changed behavior. Run `npm run lint` and the test suite before finishing. On NixOS, run those commands **inside** `nix develop` (see **Nix flake** above).
@@ -118,6 +120,14 @@ These rules apply to every contribution. Violations are treated as review blocke
 ## Conventions
 
 - **No processes from the browser**: the browser cannot spawn processes, so the chat runs through the server. pi is embedded **in-process** (`createAgentSession`); `POST /api/chat` streams pi events as the Vercel AI SDK "UI message stream" (SSE), consumed by assistant-ui's `useChatRuntime`. The server keeps one `AgentSession` per workspace (`server/src/chat.ts`).
-- **Config is the single source of truth**: `~/.vulcain/config.json`. Server only touches configured workspace roots plus the config workspace. `agent.systemPrompt` (path to a `SYSTEM.md`, default `<configWorkspace>/SYSTEM.md`) is synced to `~/.pi/agent/SYSTEM.md` at boot so pi replaces its default coding-agent prompt for the chat.
+- **Config is the single source of truth**: `~/.vulcain/config/config.json`. Server only touches configured workspace roots plus Vulcain’s own state. `agent.systemPrompt` (path to a `SYSTEM.md`, default `<configWorkspace>/SYSTEM.md`) is synced to `~/.pi/agent/SYSTEM.md` at boot so pi replaces its default coding-agent prompt for the notes chat.
 - **Environment**: `VULCAIN_HOME`, `VULCAIN_PORT`, `PI_CODING_AGENT_DIR` and `VULCAIN_WORKSPACES` override the home dir, port, pi agent dir and workspace root for isolated test runs. `VULCAIN_CHAT_BACKEND=fake` swaps in a scripted chat backend (echo + tool call) for tests.
 - **TypeScript** across the repo; the chat wire types live in `server/src/chat.ts`.
+
+## Studio and MCP
+
+- `server/src/studio/contract.ts` defines the validated action inputs and shared result types. Keep `POST /api/studio/:action`, stdio (`node server/dist/studio/stdio.js`) and the token-gated `POST /mcp` on the same service. Never log to stdout in the stdio entry point.
+- `VULCAIN_HOME/studio.sqlite` stores sequences by resolved workspace root. Keep revision checks on mutations, `__config__` excluded, and construction/export separate from planning. No MCP tool takes arbitrary paths.
+- The frontend lives in `web/src/studio/`. The workshop uses pi’s model runtime without filesystem tools. Its English curriculum and references live in `server/src/studio/curriculum.ts`; distinguish annual obligations from indicative examples and pedagogical guidance.
+- Run the root build before `nix develop --command npm run test:studio` (protocol, persistence, guided mode, loopback model and search fixtures). `npm run build -w pi-ext` also compiles the shared search providers. The UI runner uses an isolated home and runs `test/ui/studio.spec.mjs` before the editor suite.
+- Use a new temporary `VULCAIN_HOME` and `PI_CODING_AGENT_DIR` for **each** `test/e2e.mjs` run, including bootstrap: the session assertions depend on an empty transcript history. Set `PORT` for the test client and `VULCAIN_PORT` for the server to the same port.

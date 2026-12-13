@@ -5,6 +5,8 @@ services:
       dockerfile: docker/Dockerfile
     container_name: vulcain
     restart: unless-stopped
+    environment:
+      - VULCAIN_MCP_TOKEN
     ports:
       - "7331:7331"
     volumes:

@@ -1,11 +1,13 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App'
-import 'dockview-react/dist/styles/dockview.css'
-import './styles.css'
+import Studio from './studio/Studio'
+
+const Notes = React.lazy(() => import('./App'))
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    {location.pathname === '/notes'
+      ? <React.Suspense fallback={null}><Notes /></React.Suspense>
+      : <Studio />}
   </React.StrictMode>
 )

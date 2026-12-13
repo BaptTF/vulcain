@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import Fastify from 'fastify'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { registerStudio } from '../server/dist/studio/http.js'
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-studio-test-'))
+const token = randomUUID()
+process.env.VULCAIN_HOME = home
+process.env.PI_CODING_AGENT_DIR = path.join(home, 'pi')
+process.env.VULCAIN_CHAT_BACKEND = 'fake'
+fs.mkdirSync(path.join(home, 'config'))
+const workspaces = ['Notes', 'Autre'].map(name => ({ name, path: path.join(home, name) }))
+for (const ws of workspaces) fs.mkdirSync(ws.path)
+fs.writeFileSync(path.join(home, 'config/config.json'), JSON.stringify({ workspaces, tools: {} }))
+const workspace = 'Notes'
+const web = Fastify({ logger: false })
+const provider = Fastify({ logger: false })
+const stdio = new Client({ name: 'studio-stdio-test', version: '1.0.0' })
+const http = new Client({ name: 'studio-http-test', version: '1.0.0' })
+const call = async (client, name, args) => {
+  const result = await client.callTool({ name, arguments: args })
+  assert.ok(!result.isError, result.content[0].text)
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
+  return result.structuredContent
+}
+const api = (name, payload) => web.inject({ method: 'POST', url: `/api/studio/${name}`, payload })
+const ref = ({ id, revision }) => ({ workspace, id, revision })
+
+try {
+  delete process.env.VULCAIN_MCP_TOKEN
+  registerStudio(web)
+  const base = await web.listen({ host: '127.0.0.1', port: 0 })
+  assert.equal((await web.inject({ method: 'POST', url: '/mcp', payload: {} })).statusCode, 404)
+  process.env.VULCAIN_MCP_TOKEN = token
+  const headers = { authorization: `Bearer ${token}` }
+  assert.equal((await web.inject({ method: 'POST', url: '/mcp', payload: {} })).statusCode, 401)
+  assert.equal((await web.inject({ method: 'POST', url: '/mcp', headers: { ...headers, origin: 'https://untrusted.test' }, payload: {} })).statusCode, 403)
+  assert.equal((await web.inject({ method: 'GET', url: '/mcp', headers })).statusCode, 405)
+  await http.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers } }))
+  await stdio.connect(new StdioClientTransport({
+    command: process.execPath, args: ['server/dist/studio/stdio.js'],
+    env: { VULCAIN_HOME: home, VULCAIN_CHAT_BACKEND: 'fake', PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR }
+  }))
+  const tools = await http.listTools()
+  assert.ok(tools.tools.some(t => t.name === 'build_course' && t.inputSchema.required.includes('confirmed')))
+  const bad = await stdio.callTool({ name: 'get_course', arguments: { workspace, id: '../../config' } })
+  assert.equal(bad.isError, true)
+  assert.equal((await http.callTool({ name: 'list_courses', arguments: { workspace: '__config__' } })).isError, true)
+  assert.equal((await api('create_course', { workspace, brief: 'a'.repeat(6001) })).statusCode, 400)
+  assert.deepEqual((await call(stdio, 'list_workspaces', {})).workspaces, ['Notes', 'Autre'])
+  assert.equal((await api('list_courses', { workspace: '__config__' })).statusCode, 404)
+  assert.equal((await api('constructor', {})).statusCode, 404)
+  assert.equal((await api('create_course', { workspace, brief: '  ' })).statusCode, 400)
+  console.log('PASS MCP stdio + Streamable HTTP, origin, authorization and workspace boundaries')
+
+  const programme = await call(stdio, 'get_curriculum', { profile: { grade: 'seconde', language: 'LVB' } })
+  assert.equal(programme.target, 'A2+')
+  assert.equal(programme.requiredAxes, 5)
+  assert.equal(programme.axisSixRequired, true)
+  assert.ok(programme.axes[5].title.includes('Commonwealth'))
+  assert.match(programme.outcomes.reception, /informations/)
+  assert.match(programme.annex, /#page=6$/)
+  assert.equal((await api('get_curriculum', { profile: { year: 2025, grade: 'seconde' } })).statusCode, 200)
+  assert.equal((await api('get_curriculum', { profile: { year: 2025, grade: 'premiere' } })).statusCode, 400)
+  assert.equal((await api('create_course', { workspace, brief: 'Nouveau sujet en première', profile: { year: 2025 } })).statusCode, 400)
+  const tech = await call(http, 'get_curriculum', { profile: { grade: 'technologique', language: 'LVA' } })
+  assert.equal(tech.target, 'B1+')
+  assert.equal(tech.requiredAxes, 3)
+  assert.equal(tech.axisSixRequired, false)
+  assert.ok(tech.axes[5].title.includes('américaines'))
+  assert.equal((await http.readResource({ uri: 'vulcain://programme/anglais' })).contents[0].mimeType, 'application/json')
+  const sources = await call(stdio, 'search_supports', { query: 'Ellis Island' })
+  assert.ok(sources.results.some(s => s.url.startsWith('https://www.loc.gov/') && s.note))
+  assert.equal((await api('create_course', { workspace, brief: 'Test', supports: [{ ...sources.results[0], url: 'javascript:void(0)' }] })).statusCode, 400)
+  console.log('PASS dated curricula, CEFR targets, catalogue and support validation')
+
+  const profile = { grade: 'premiere', language: 'LVB', count: 3, minutes: 50, group: '1G2' }
+  const created = await call(stdio, 'create_course', { workspace, profile, brief: 'The American Dream à Ellis Island', supports: [sources.results[0]] })
+  assert.equal((await api('get_course', { workspace: 'Autre', id: created.id })).statusCode, 404)
+  assert.equal((await api('build_course', { ...ref(created), confirmed: true })).statusCode, 409)
+  assert.equal((await api('export_documents', { ...ref(created), confirmed: true })).statusCode, 409)
+  const discussed = await call(http, 'discuss_course', { ...ref(created), message: 'Je voudrais un podcast.' })
+  assert.equal(discussed.messages.length, 2)
+  assert.ok(!discussed.plan)
+  const planned = await call(stdio, 'plan_course', ref(discussed))
+  assert.ok(!planned.documents)
+  assert.match(planned.plan.finalTask, /podcast/i)
+  assert.equal(planned.plan.lessons.length, 3)
+  assert.equal((await api('save_plan', { ...ref(planned), plan: { ...planned.plan, angles: [planned.plan.angles[0], planned.plan.angles[0]] } })).statusCode, 400)
+  assert.equal((await api('build_course', { ...ref(planned), confirmed: false })).statusCode, 400)
+  const plan = structuredClone(planned.plan)
+  plan.lessons[0].title = 'A golden door?'
+  const edited = await call(http, 'save_plan', { ...ref(planned), plan })
+  assert.equal((await api('build_course', { ...ref(planned), confirmed: true })).statusCode, 409)
+  const built = await call(stdio, 'build_course', { ...ref(edited), confirmed: true })
+  assert.match(built.documents.teacher, /A golden door\?/)
+  assert.match(built.documents.teacher, /50 min/)
+  assert.ok(built.documents.student.includes(sources.results[0].url))
+  assert.ok(!built.documents.student.includes('Corrigé'))
+  assert.match(built.documents.assessment, /20/)
+  assert.equal((await api('export_documents', { ...ref(built), confirmed: false })).statusCode, 400)
+  assert.equal((await api('export_documents', { ...ref(built), confirmed: true, path: '../' })).statusCode, 400)
+  const copies = await call(http, 'export_documents', { ...ref(built), confirmed: true })
+  const other = await call(stdio, 'export_documents', { ...ref(built), confirmed: true })
+  assert.notEqual(copies.folder, other.folder)
+  for (const [kind, file] of Object.entries(copies.files)) {
+    assert.equal(path.dirname(file), copies.folder)
+    assert.equal(path.dirname(path.join(workspaces[0].path, copies.folder)), workspaces[0].path)
+    assert.equal(fs.readFileSync(path.join(workspaces[0].path, file), 'utf8'), built.documents[kind])
+  }
+  const annual = await call(http, 'get_curriculum', { workspace, profile })
+  assert.deepEqual(annual.prepared, plan.angles.map(a => a.axis))
+  assert.deepEqual((await call(stdio, 'get_curriculum', { workspace, profile: { ...profile, group: '1G3' } })).prepared, [])
+  const updated = await call(http, 'edit_document', { ...ref(built), kind: 'student', text: '# My own worksheet' })
+  const modified = await call(stdio, 'update_course', { ...ref(updated), title: 'Another title' })
+  assert.equal(modified.outdated, true)
+  assert.equal((await api('export_documents', { ...ref(modified), confirmed: true })).statusCode, 409)
+  assert.equal(modified.documents.student, '# My own worksheet')
+  const archived = await call(http, 'update_course', { ...ref(modified), archived: true })
+  assert.equal(archived.archived, true)
+  assert.equal((await api('get_course', { workspace, id: archived.id })).json().revision, archived.revision)
+  assert.deepEqual((await call(stdio, 'get_curriculum', { workspace, profile })).prepared, [])
+  console.log('PASS shared state, discussion, plan review, revisions, construction, edits and annual tracking')
+
+  const london = await call(stdio, 'create_course', { workspace, brief: 'Londres en seconde LVB, 4 séances de 45 minutes.' })
+  const londonPlan = await call(http, 'plan_course', ref(london))
+  const londonPack = await call(stdio, 'build_course', { ...ref(londonPlan), confirmed: true })
+  assert.equal(londonPack.profile.minutes, 45)
+  assert.ok(londonPack.documents.student.includes('Westminster'))
+  assert.ok(!londonPack.documents.student.includes('foreground'))
+  assert.ok(londonPack.documents.teacher.includes('Jubilee'))
+  assert.equal(londonPack.documents.student.split('Westminster').length, 2)
+  assert.ok(!londonPack.documents.student.includes('Jubilee'))
+  const same = await call(http, 'save_plan', { ...ref(londonPack), plan: londonPack.plan })
+  assert.equal(same.outdated, false)
+  const revised = await call(http, 'plan_course', { ...ref(same), instruction: 'Plutôt 3 séances et un débat' })
+  assert.equal(revised.profile.count, 3)
+  assert.match(revised.plan.finalTask, /debate/)
+  const draftProfile = await call(stdio, 'create_course', { workspace, brief: 'Aide-moi à préparer une séquence en seconde sur le Commonwealth.' })
+  const refined = await call(http, 'discuss_course', { ...ref(draftProfile), message: 'Finalement deux séances de 50 minutes, en LVB.' })
+  const shorter = await call(stdio, 'plan_course', ref(refined))
+  assert.equal(shorter.plan.lessons.length, 2)
+  assert.equal(shorter.profile.language, 'LVB')
+  assert.equal(shorter.profile.minutes, 50)
+  const lessons = await call(http, 'search_supports', {})
+  assert.ok(lessons.results.every(s => s.studentPrompt && s.teacherKey))
+  const byAxis = await call(http, 'search_supports', { grade: 'seconde', axis: 6 })
+  assert.ok(byAxis.results.some(s => s.id === 'declaration'))
+  assert.ok(!byAxis.results.some(s => s.id === 'tube'))
+  const poem = lessons.results.find(s => s.id === 'colossus')
+  assert.match(poem.excerpt, /golden door/)
+  assert.ok(poem.rights)
+  const one = await call(http, 'create_course', { workspace, brief: 'Une séance', profile: { count: 1 }, supports: [poem] })
+  const onePlan = await call(http, 'plan_course', ref(one))
+  const invalid = structuredClone(onePlan.plan)
+  invalid.lessons[0].supportId = 'missing'
+  assert.equal((await api('save_plan', { ...ref(onePlan), plan: invalid })).statusCode, 400)
+  const material = await call(http, 'build_course', { ...ref(onePlan), confirmed: true })
+  assert.ok(material.documents.student.includes('golden door'))
+  assert.ok(!material.documents.student.includes(poem.teacherKey))
+  const reviewed = await call(http, 'update_course', { ...ref(material), supports: [{ ...poem, reviewed: true }] })
+  assert.equal(reviewed.outdated, false)
+  const changed = await call(stdio, 'update_course', { ...ref(reviewed), supports: [] })
+  assert.equal(changed.plan.lessons[0].supportId, '')
+  assert.equal(changed.outdated, true)
+  console.log('PASS educational scaffolding, distinct copies in Notes and support lifecycle')
+
+  const replies = []
+  const requests = []
+  provider.post('/v1/chat/completions', (req, reply) => {
+    requests.push(req.body)
+    const chunk = (delta, reason = null) => `data: ${JSON.stringify({
+      id: 'studio', object: 'chat.completion.chunk', created: 1711551234, model: req.body.model,
+      choices: [{ index: 0, delta, finish_reason: reason }]
+    })}\n\n`
+    return reply.type('text/event-stream').send(chunk({ role: 'assistant', content: replies.shift() }) + chunk({}, 'stop') + 'data: [DONE]\n\n')
+  })
+  provider.get('/search', ({ query }) => ({
+    results: [
+      { title: `Source on ${query.q}`, url: 'https://example.org/interview', content: 'Interview with a librarian' },
+      { title: 'Invalid link', url: 'javascript:void(0)', content: '' }
+    ]
+  }))
+  const address = await provider.listen({ host: '127.0.0.1', port: 0 })
+  const setup = model => fs.writeFileSync(path.join(home, 'config/config.json'), JSON.stringify({
+    workspaces,
+    tools: { webSearch: { provider: 'searxng', baseUrl: address } },
+    llm: { provider: { name: 'studio-fixture', api: 'openai-completions', apiKey: '-', baseUrl: `${address}/v1`, models: [{ id: model, name: model, maxTokens: 10000 }] } }
+  }))
+  setup('model-a')
+  delete process.env.VULCAIN_CHAT_BACKEND
+  const search = await call(http, 'search_supports', { query: 'Birmingham', web: true })
+  assert.equal(search.results.length, 1)
+  assert.equal(search.results[0].title, 'Source on Birmingham')
+  assert.ok(!search.results[0].reviewed)
+  const draft = await call(http, 'create_course', { workspace, brief: 'Ellis Island en première, 3 séances.' })
+  replies.push('Associons une photographie au poème.')
+  const conversation = await call(http, 'discuss_course', { ...ref(draft), engine: 'model', message: 'Quel document choisir ?' })
+  assert.equal(conversation.engine, 'model')
+  assert.match(conversation.messages.at(-1).text, /photographie/)
+  assert.equal(requests[0].model, 'model-a')
+  assert.ok(JSON.stringify(requests[0].messages).includes('Les aires anglophones américaines'))
+  const modelPlan = { ...plan, question: 'Who could cross the threshold?' }
+  replies.push('```json\n' + JSON.stringify(modelPlan) + '\n```')
+  const proposed = await call(http, 'plan_course', { ...ref(conversation), engine: 'model' })
+  assert.equal(proposed.plan.question, modelPlan.question)
+  setup('model-b')
+  const details = {
+    lessons: modelPlan.lessons.map(({ title }) => ({
+      starter: `Début : ${title}`, steps: 'Faire lire le texte.', instructions: 'Look for the speaker.',
+      answer: 'Réponse réservée au professeur.', help: 'Glossaire', challenge: 'Explain why.', takeaway: 'I can now…'
+    })),
+    criteria: ['Pertinence', 'Culture', 'Structure', 'Intelligibilité']
+  }
+  replies.push(JSON.stringify(details))
+  const generated = await call(http, 'build_course', { ...ref(proposed), engine: 'model', confirmed: true })
+  assert.equal(requests.at(-1).model, 'model-b')
+  assert.ok(generated.documents.teacher.includes('Réponse réservée au professeur.'))
+  assert.ok(!generated.documents.student.includes('Réponse réservée au professeur.'))
+  assert.ok(generated.documents.student.includes('Look for the speaker.'))
+  replies.push('{"lessons": []}')
+  assert.equal((await api('build_course', { ...ref(generated), confirmed: true, engine: 'model' })).statusCode, 502)
+  assert.equal((await api('get_course', { workspace, id: generated.id })).json().revision, generated.revision)
+  replies.push('Invalid JSON')
+  assert.equal((await api('plan_course', ref(generated))).statusCode, 502)
+  const another = await call(http, 'create_course', { workspace, brief: 'Voyager en train' })
+  replies.push('Invalid JSON')
+  const fallback = await call(http, 'plan_course', ref(another))
+  assert.equal(fallback.engine, 'guided')
+  assert.ok(fallback.warning)
+  console.log('PASS in-process pi, local simulated model and search, invalid response and configuration changes')
+} finally {
+  await Promise.all([http.close(), stdio.close(), web.close(), provider.close()])
+  fs.rmSync(home, { recursive: true, force: true })
+}

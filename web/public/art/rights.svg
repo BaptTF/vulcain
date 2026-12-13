@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#af6a54"/><stop offset="1" stop-color="#fad790"/></linearGradient>
+    <pattern id="grooves" width="20" height="70" patternUnits="userSpaceOnUse"><path fill="#eed7a5" d="M2 0h12v70H2z"/><path fill="#c5a575" d="M12 0h4v70h-4z"/></pattern>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".61" numOctaves="3" stitchTiles="stitch"/></filter>
+    <g id="crowd">
+      <circle cx="18" cy="-48" r="13"/><path d="M-2 0v-24q2-14 19-14t24 12V0Z"/>
+      <circle cx="54" cy="-66" r="16"/><path d="M26 0v-32q0-19 29-19 24 0 26 19V0Z"/>
+      <circle cx="94" cy="-52" r="12"/><path d="M70 0v-24q2-16 23-18 24 2 25 13V0Z"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h560v260H0Z"/>
+  <circle cx="261" cy="119" r="103" fill="#ffe1a6"/>
+  <path fill="#f7d295" d="M0 47q14-9 36-10 25-23 59-1 16-5 32 7l59 5-186 4zm383 19q16-6 41-5 13-18 32-8 25-25 61-5 31-3 43 6v13Z"/>
+  <path fill="#706746" d="M0 130q18-29 37-21 24-40 63-14 36-2 56 41 72-12 129-2 32-31 106-16 22-41 70-20 23-34 73-11l26-8v153H0Z"/>
+  <path fill="#a77b58" d="M135 92h270v80H135Z"/>
+  <path fill="url(#grooves)" d="M140 91h260v78H140Z"/>
+  <path fill="#f6d99b" d="M130 74h280v10H130zm-6 14h292v7H124Zm6 72h280v8H130zm-11 12h300v9H119zm-19 13h336v22H100Z"/>
+  <path fill="#cda775" d="m125 72 39-16h213l37 16zm9 12h272v4H134zm-9 84h290v4H125zm-10 13h312v4H115Z"/>
+  <g fill="#88604b">
+    <use href="#crowd" transform="translate(0 201) scale(.6)"/><use href="#crowd" transform="translate(61 208) scale(.65)"/>
+    <use href="#crowd" transform="translate(133 200) scale(.55)"/><use href="#crowd" transform="translate(192 209) scale(.7)"/>
+    <use href="#crowd" transform="translate(258 204) scale(.46)"/><use href="#crowd" transform="translate(293 206) scale(.64)"/>
+    <use href="#crowd" transform="translate(357 201) scale(.64)"/><use href="#crowd" transform="translate(430 194) scale(.76)"/>
+    <use href="#crowd" transform="translate(505 207) scale(.84)"/>
+  </g>
+  <g fill="#4b4e46">
+    <use href="#crowd" transform="translate(-44 237) scale(1.48)"/><use href="#crowd" transform="translate(92 233) scale(1.3)"/>
+    <use href="#crowd" transform="translate(235 243) scale(1.1)"/><use href="#crowd" transform="translate(341 225) scale(1.19)"/>
+    <use href="#crowd" transform="translate(451 238) scale(1.3)"/>
+  </g>
+  <g transform="translate(65 74) rotate(-9)">
+    <path d="M49 28v128" stroke="#3d3831" stroke-width="8"/><rect width="111" height="65" fill="#ffedc7"/>
+    <path d="M10 9h91v47H10Z" fill="none" stroke="#b15b37" stroke-width="3"/>
+    <text x="55" y="40" text-anchor="middle" font-size="20" font-weight="bold" font-family="sans-serif" fill="#633b30">EQUAL</text>
+  </g>
+  <g transform="translate(345 85) rotate(8)">
+    <path d="M73 40v110" stroke="#3b352e" stroke-width="8"/><rect width="143" height="65" fill="#e9c474"/>
+    <text x="70" y="42" text-anchor="middle" font-size="30" font-weight="bold" font-family="sans-serif" fill="#3c3930">RIGHTS</text>
+  </g>
+  <path d="m241 209 24-84 6-28 17 1-2 36 3 75Z" fill="#3a3b35"/>
+  <path d="m258 120 2-17 6-21 10 4 5 14 8-11 4 3-6 33Z" fill="#6f4933"/>
+  <g fill="#1b3634">
+    <use href="#crowd" transform="translate(-68 270) scale(1.9)"/><use href="#crowd" transform="translate(118 272) scale(1.45)"/>
+    <use href="#crowd" transform="translate(270 279) scale(1.35)"/><use href="#crowd" transform="translate(386 272) scale(1.67)"/>
+  </g>
+  <path filter="url(#grain)" opacity=".34" style="mix-blend-mode:multiply" d="M0 0h560v260H0Z"/>
+</svg>

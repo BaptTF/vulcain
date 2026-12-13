@@ -112,7 +112,7 @@ const sashRightOf = id =>
     return best && best.dist < 24 ? best : null
   }, id)
 
-await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+await page.goto(`${BASE}/notes`, { waitUntil: 'domcontentloaded' })
 if (ONLY === 'resize') await page.locator('.dv-dockview').first().waitFor({ timeout: 10000 })
 else await page.waitForTimeout(2500)
 

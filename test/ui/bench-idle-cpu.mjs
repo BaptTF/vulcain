@@ -345,7 +345,7 @@ await page.goto('about:blank')
 await page.waitForTimeout(800)
 results.push(await sampleIdle('about:blank'))
 
-await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+await page.goto(`${BASE}/notes`, { waitUntil: 'domcontentloaded' })
 await page.locator('.topbar .logo').waitFor({ timeout: 15000 })
 await page.waitForTimeout(2000)
 results.push(await sampleIdle('markdown welcome (all panes)'))

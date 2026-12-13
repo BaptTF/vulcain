@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#6ea8b1"/><stop offset=".9" stop-color="#fae7c6"/></linearGradient>
+    <pattern id="ports" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="5" cy="8" r="3.8" fill="#34434a"/></pattern>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".51" numOctaves="3" stitchTiles="stitch"/></filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h560v260H0Z"/>
+  <circle cx="393" cy="95" r="62" fill="#ffd095"/>
+  <path fill="#fff0dc" d="M0 42q24-12 34 3 25-28 61 0 31 7 33 15l48 6H0Zm314 20 123-4q13-13 29-10 9-12 31-12 18-16 63-9v42Z"/>
+  <path d="M0 191v-53l33 15 46-6 31 6 92-42 45 5 96 61 75-19 54-30 38 13 50-20v75Z" fill="#62978c"/>
+  <path fill="#2c7175" d="M0 184h560v76H0Z"/>
+  <path fill="#e1bc91" d="M0 195h506v4H0Zm435 33h125v4H435ZM21 236h98v3H21Z"/>
+  <path d="M173 144v-113h3v99m195 0V47h4v87" stroke="#273d42" stroke-width="4" fill="none"/>
+  <path fill="none" stroke="#424b46" stroke-width="1.8" d="M72 144 174 40l97 50 102-30 112 96m-340-25 30-74 22 88m150 4 26-77 29 85"/>
+  <path d="M97 21q49-27 100-1 35-7 58 16 14-3 29 15l-27 7-25-13-42-1-37-16Z" fill="#61838b"/>
+  <path d="M166 34h-37l12 8-12 9h37Zm97 51-12-34h26l14 35Z" fill="#bb5236"/>
+  <path fill="#253d42" d="m256 64-5-14h26l5 14Zm-71 86-4-28h27V96h25V80h77v26h31v21h77v12l-39 11Z"/>
+  <path fill="#fff3d5" d="M108 144v-15l31-5h53v-14h28V94h17V82h69v14h27v16h36v15h44v11Z"/>
+  <path d="M193 113h160m-134-14h106m-72-12h49" stroke="#46595a" stroke-width="6" stroke-dasharray="10 5"/>
+  <path d="M47 122q193 36 464 4l-43 65-347 15Z" fill="#182f39"/>
+  <path d="M58 126q190 33 450 2l-13 25-404 4Z" fill="#ecdaae"/>
+  <path fill="url(#ports)" d="m77 139 412 2-9 21H91Z"/>
+  <path fill="#bd613f" d="m100 181 377-5-11 21-327 19Z"/>
+  <path fill="#459494" d="m0 214 57-14 54 7 68-11 136 15 107-16 73 9 65-11v67H0Z"/>
+  <path fill="#23545f" d="m0 235 55-11 102 15 87-8 55 16 142-25 119 8v30H0Z"/>
+  <path fill="#fff3cf" d="m43 205 84 2 67-12 34 7-32-1-52 14Zm339 0 56-15 55 11-46-4Z"/>
+  <path d="M42 75q8 0 17 8 5-8 16-9m-6 20q7 0 11 6 5-7 14-6m343-9q6-2 11 5 4-5 10-6" stroke="#2a4547" stroke-width="3" fill="none"/>
+  <path filter="url(#grain)" opacity=".32" style="mix-blend-mode:multiply" d="M0 0h560v260H0Z"/>
+</svg>

@@ -150,7 +150,7 @@ async function openHeavy(turns) {
   } catch {}
   const needle = `Tour ${turns}:`
   const t0 = Date.now()
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+  await page.goto(`${BASE}/notes`, { waitUntil: 'domcontentloaded' })
   await page.locator('.topbar .logo').waitFor({ timeout: 15000 })
   const deadline = Date.now() + 120000
   let ready = false
@@ -323,7 +323,7 @@ const rows = []
 let failed = false
 
 try {
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+  await page.goto(`${BASE}/notes`, { waitUntil: 'domcontentloaded' })
   await page.locator('.topbar .logo').waitFor({ timeout: 15000 })
   await page.waitForTimeout(500)
 

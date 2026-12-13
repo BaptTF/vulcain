@@ -2,10 +2,10 @@ import { createAgentSession, ModelRuntime, SessionManager } from '@earendil-work
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai'
 import fs from 'node:fs'
-import path from 'node:path'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { findWorkspace, loadConfig, type ResolvedWorkspace, type VulcainConfig } from './config.js'
-import { piAgentDir, syncPiModels } from './pisync.js'
+import { syncPiModels } from './pisync.js'
+import { openModelRuntime } from './runtime.js'
 import {
   SessionIdError,
   persistCompletedTurn,
@@ -259,11 +259,7 @@ export class PiChatBackend implements ChatBackend {
     if (this.modelRuntime && this.cachedEpoch === epoch) return this.modelRuntime
     if (this.modelRuntimePromise && this.cachedEpoch === epoch) return this.modelRuntimePromise
     this.cachedEpoch = epoch
-    const agentDir = piAgentDir()
-    this.modelRuntimePromise = ModelRuntime.create({
-      authPath: path.join(agentDir, 'auth.json'),
-      modelsPath: path.join(agentDir, 'models.json')
-    }).then(runtime => {
+    this.modelRuntimePromise = openModelRuntime().then(runtime => {
       if (this.runtimeEpoch === epoch) this.modelRuntime = runtime
       if (this.cachedEpoch === epoch) this.modelRuntimePromise = null
       return runtime
@@ -716,7 +712,7 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     if (next === appliedProvider) return
     appliedProvider = next
     const synced = syncPiModels(cfg)
-    if (!synced?.changed) return
+    if (!synced) return
     modelsGeneration += 1
     active.refreshModels?.()
     console.log(`[vulcain] synced pi models -> ${synced.file}`)

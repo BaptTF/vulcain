@@ -6,6 +6,8 @@ import AgentToasts from './components/AgentToasts'
 import WorkspaceModal from './components/WorkspaceModal'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher'
 import Workbench, { PANE_IDS, type PaneId, type WorkbenchHandle } from './components/Workbench'
+import 'dockview-react/dist/styles/dockview.css'
+import './styles.css'
 
 type SavedTabs = { tabs: string[]; active: string | null }
 
@@ -130,6 +132,13 @@ export default function App() {
     setActiveTab(path)
   }, [])
 
+  useEffect(() => {
+    const copy = sessionStorage.getItem('vulcain.openCopy')
+    if (!copy) return
+    sessionStorage.removeItem('vulcain.openCopy')
+    if (/^Cours - [\p{Letter}\p{Number} -]+\/[123] - [\p{Letter} ]+\.md$/u.test(copy)) openFile(copy)
+  }, [openFile])
+
   const closeTab = useCallback((path: string) => {
     setTabs(prev => {
       const next = prev.filter(t => t.path !== path)
@@ -179,6 +188,7 @@ export default function App() {
       <AgentToasts activeWs={activeWs} activeSessionId={activeSessionId} onOpen={openAgentSession} />
       <header className="topbar">
         <span className="logo">VULCAIN</span>
+        <a className="btn" href="/">Retour à l’atelier</a>
         <WorkspaceSwitcher activeWs={activeWs} onSelect={selectWorkspace} onOpenFolder={() => setWsModalOpen(true)} />
         <div className="spacer" />
         {isConfigWs && <span style={{ color: 'var(--muted)' }}>workspace configuration globale</span>}

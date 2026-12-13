@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const home = process.env.VULCAIN_HOME || '/tmp/vulcain-test'
+const parent = process.env.VULCAIN_HOME || os.tmpdir()
+fs.mkdirSync(parent, { recursive: true })
+const home = fs.mkdtempSync(path.join(parent, 'vulcain-ui-'))
 const port = process.env.VULCAIN_PORT || '7399'
 const baseUrl = process.env.BASE_URL || `http://127.0.0.1:${port}`
 
 const env = {
   ...process.env,
+  HOME: home,
+  PI_CODING_AGENT_DIR: path.join(home, 'pi'),
   VULCAIN_HOME: home,
   VULCAIN_WORKSPACES: path.join(home, 'workspaces'),
   VULCAIN_PORT: port,
@@ -43,7 +48,6 @@ function waitForServer(timeoutMs) {
 }
 
 // fresh home so bootstrap writes the config
-fs.rmSync(home, { recursive: true, force: true })
 const bootstrapCode = await run('node', [path.join(repoRoot, 'scripts', 'bootstrap.mjs')])
 if (bootstrapCode !== 0) process.exit(bootstrapCode ?? 1)
 
@@ -63,7 +67,8 @@ try {
   const spec = process.env.UI_SPEC
     ? path.resolve(repoRoot, process.env.UI_SPEC)
     : path.join(repoRoot, 'test', 'ui', 'ui.spec.mjs')
-  exitCode = await run('node', [spec])
+  exitCode = process.env.UI_SPEC ? 0 : await run('node', [path.join(repoRoot, 'test', 'ui', 'studio.spec.mjs')])
+  if (exitCode === 0) exitCode = await run('node', [spec])
 } catch (e) {
   console.error('[test-ui]', e.message)
 } finally {

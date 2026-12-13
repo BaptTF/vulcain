@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, Check, ChevronRight, CircleHelp, ListChecks, LoaderCircle, Menu, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { getMeta } from '../api'
+import { Composer, Inspiration } from './Composer'
+import { Modal, Settings, withGrade } from './Controls'
+import { DocumentsView, Markdown } from './Documents'
+import { Library, ProgrammePage } from './Pages'
+import { PlanEditor, PlanView, Review } from './Plan'
+import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
+import { SourceLink, Supports } from './Supports'
+import {
+  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ref, sessionCount, studio, topics,
+  type Course, type Generation, type Profile, type Report, type Summary, type Support
+} from './api'
+import '@fontsource-variable/dm-sans'
+import '@fontsource-variable/newsreader'
+import '@fontsource-variable/newsreader/wght-italic.css'
+import './studio.css'
+
+const steps = { discussion: 'Discussion', plan: 'Plan', course: 'Cours' }
+type Step = keyof typeof steps
+type Route = { page: Page; id?: string; step: Step }
+
+function currentRoute(): Route {
+  const [page, id, step] = location.hash.slice(1).split('/')
+  if (page === 'library' || page === 'program') return { page, step: 'discussion' }
+  return { page: 'atelier', id: page === 'sequence' ? id : undefined, step: step === 'plan' || step === 'course' ? step : 'discussion' }
+}
+
+function initialProfile(workspace: string) {
+  try {
+    const raw = localStorage.getItem(`vulcain.profile.${workspace}`)
+    if (raw) return { ...defaultProfile(), ...JSON.parse(raw) } as Profile
+  } catch {}
+  return defaultProfile()
+}
+
+function Workshop({ workspace, workspaces, choose }: { workspace: string; workspaces: string[]; choose: (name: string) => void }) {
+  const [route, setRoute] = useState(currentRoute)
+  const [overlay, setOverlay] = useState<Overlay>(null)
+  const [rail, setRail] = useState(false)
+  const [dark, setDark] = useState(() => localStorage.getItem('vulcain.studio.dark') === 'true')
+  const [guided, setGuided] = useState(() => localStorage.getItem('vulcain.guided') === 'true')
+  const [profile, setProfile] = useState(() => initialProfile(workspace))
+  const [attachments, setAttachments] = useState<Support[]>([])
+  const [courses, setCourses] = useState<Summary[]>([])
+  const [current, setCurrent] = useState<Course>()
+  const [report, setReport] = useState<Report>()
+  const [otherIdeas, setOtherIdeas] = useState(false)
+  const [message, setMessage] = useState('')
+  const [planMode, setPlanMode] = useState(false)
+  const [error, setError] = useState('')
+  const [warning, setWarning] = useState('')
+  const [busy, setBusy] = useState('')
+  const [pending, setPending] = useState('')
+  const input = useRef<HTMLTextAreaElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const action = useRef<AbortController>()
+  const { id, page } = route
+  const course = current && id === current.id ? current : undefined
+  const step = (route.step === 'course' && !course?.documents) || (route.step === 'plan' && !course?.plan) ? 'discussion' : route.step
+  const active = course?.profile ?? profile
+  const guide = curriculum(active)
+  const engine = guided ? 'guided' as const : undefined
+  const recent = useRef(0)
+  const refresh = useCallback(async () => {
+    const seq = ++recent.current
+    const { courses } = await studio('list_courses', { workspace })
+    if (seq === recent.current) setCourses(courses)
+  }, [workspace])
+
+  const navigate = useCallback((next: Route, hash: string) => {
+    if (location.hash !== hash) history.pushState(null, '', hash || location.pathname)
+    setRoute(next)
+    setOverlay(null)
+    setRail(false)
+    setMessage('')
+    setPlanMode(false)
+    setError('')
+    setWarning('')
+  }, [])
+  const go = (target: Page) => {
+    if (busy) return
+    if (target === 'program') setProfile(active)
+    navigate({ page: target, step: 'discussion' }, target === 'atelier' ? '' : `#${target}`)
+    setAttachments([])
+    if (target === 'atelier') setProfile(initialProfile(workspace))
+  }
+  const show = (courseId: string, target: Step) => navigate({ page: 'atelier', id: courseId, step: target }, `#sequence/${courseId}/${target}`)
+  const open = (c: Summary) => {
+    if (!busy) show(c.id, c.stage === 'Cours' ? 'course' : c.stage === 'Plan' ? 'plan' : 'discussion')
+  }
+  const modal = (value: Overlay) => {
+    if (busy) return
+    setRail(false)
+    setError('')
+    setOverlay(value)
+  }
+  const close = () => {
+    setError('')
+    setOverlay(null)
+  }
+
+  useEffect(() => {
+    const back = () => {
+      action.current?.abort()
+      navigate(currentRoute(), location.hash)
+    }
+    window.addEventListener('popstate', back)
+    return () => {
+      action.current?.abort()
+      window.removeEventListener('popstate', back)
+    }
+  }, [navigate])
+
+  useEffect(() => {
+    const update = () => { void refresh().catch(e => setError(errorMessage(e))) }
+    update()
+    window.addEventListener('focus', update)
+    return () => window.removeEventListener('focus', update)
+  }, [refresh, page])
+
+  const knownRevision = courses.find(c => c.id === id)?.revision
+  useEffect(() => {
+    if (!id || overlay || busy || (course && (knownRevision ?? 0) <= course.revision)) return
+    const controller = new AbortController()
+    studio('get_course', { workspace, id }, controller.signal).then(setCurrent)
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [workspace, id, course, knownRevision, overlay, busy])
+
+  useEffect(() => {
+    setReport(undefined)
+    if (!course || !course.plan) return
+    const controller = new AbortController()
+    studio('check_course', { workspace, id: course.id }, controller.signal)
+      .then(setReport).catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [workspace, course])
+
+  useEffect(() => {
+    const viewport = scroll.current
+    if (!viewport) return
+    const turns = viewport.querySelectorAll('.user-turn')
+    const lastTurn = turns[turns.length - 1]
+    if (!lastTurn) viewport.scrollTop = 0
+    else lastTurn.scrollIntoView({ block: 'start' })
+  }, [id, page, step, course?.messages.length, pending])
+
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !overlay) {
+        if (rail) setRail(false)
+        if (busy) action.current?.abort()
+      }
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [overlay, rail, busy])
+
+  const run = async (label: string, task: (signal: AbortSignal) => Promise<Generation>, target?: Step) => {
+    if (action.current) return false
+    const controller = new AbortController()
+    action.current = controller
+    setBusy(label)
+    setError('')
+    setWarning('')
+    try {
+      const { engine, warning, ...result } = await task(controller.signal)
+      if (controller.signal.aborted) return false
+      setCurrent(result)
+      if (target) show(result.id, target)
+      setWarning(warning ?? (engine === 'guided' ? 'Mode guidé · Proposition locale à adapter à votre classe.' : ''))
+      setOverlay(null)
+      return true
+    } catch (e) {
+      if (!controller.signal.aborted) setError(errorMessage(e))
+      return false
+    } finally {
+      action.current = undefined
+      setBusy('')
+      setPending('')
+      void refresh().catch(e => setError(errorMessage(e)))
+    }
+  }
+
+  const send = async (plan: boolean, text: string) => {
+    if (busy || (!text && !course)) return
+    if (plan && course?.plan && overlay !== 'replan') {
+      setOverlay('replan')
+      return
+    }
+    close()
+    setMessage('')
+    const done = await run(plan ? 'Préparation du plan…' : 'Vulcain prépare sa réponse…', async signal => {
+      let draft = course
+      if (!draft) {
+        draft = await studio('create_course', {
+          workspace, brief: text, profile, supports: attachments.length ? attachments : undefined
+        }, signal)
+        setCurrent(draft)
+        show(draft.id, 'discussion')
+        setAttachments([])
+      }
+      setPending(text)
+      return plan
+        ? studio('plan_course', { ...ref(workspace, draft), engine, instruction: course ? text || undefined : undefined }, signal)
+        : studio('discuss_course', { ...ref(workspace, draft), message: text, engine }, signal)
+    }, plan ? 'plan' : 'discussion')
+    if (!done && text) setMessage(text)
+  }
+
+  const launch = (p: Profile, text: string) => {
+    if (busy) return
+    if (page !== 'atelier' || id) go('atelier')
+    setProfile(p)
+    setMessage(text)
+    requestAnimationFrame(() => input.current?.focus())
+  }
+  const openSources = () => modal('sources')
+  const composer = <Composer value={message} setValue={text => {
+    setMessage(text)
+    if (!course) setProfile(p => {
+      const detected = detectProfile(text)
+      return withGrade({ ...p, ...detected }, detected.grade ?? p.grade)
+    })
+  }} inputRef={input} planMode={planMode} setPlanMode={setPlanMode} profile={active}
+  setProfile={course ? undefined : setProfile} onSubmit={() => void send(planMode, message.trim())}
+  supports={course?.supports ?? attachments} onRemove={course ? undefined : key => setAttachments(attachments.filter(s => s.id !== key))}
+  openSupports={openSources} stop={busy ? () => action.current?.abort() : undefined} />
+  const stepIndex = Object.keys(steps).indexOf(step)
+  const notification = error || warning
+  const update = (patch: Partial<Pick<Course, 'title' | 'profile' | 'supports'>>) =>
+    course && run('Enregistrement…', signal => studio('update_course', { ...ref(workspace, course), ...patch }, signal))
+
+  return (
+    <div className={`studio ${rail ? 'rail-toggled' : ''}`} data-appearance={dark ? 'night' : 'day'}>
+      <button className="drawer-backdrop" aria-label="Fermer le menu" onClick={() => setRail(false)} />
+      <Sidebar {...{ workspace, workspaces, choose, page, open, modal }} courseId={id} profile={active}
+        navigate={go} library={courses} toggle={() => setRail(!rail)} />
+      <main className="studio-main">
+        <header className="studio-topbar">
+          <button className="icon-button expand" aria-label="Ouvrir le menu" onClick={() => setRail(!rail)}><Menu /></button>
+          <div className="crumb">
+            <button onClick={() => go('atelier')}>Atelier</button>
+            <ChevronRight size={15} />
+            <span>{page === 'library' ? 'Mes séquences' : page === 'program' ? 'Programme' : course?.title ?? 'Nouvelle séquence'}</span>
+          </div>
+          <div className="top-tools">
+            <button className="course-settings" onClick={() => modal('settings')} aria-label="Configurer la classe">
+              <SlidersHorizontal size={16} />{active.minutes} min<span> par séance</span>
+            </button>
+            <button className="icon-button" onClick={() => {
+              localStorage.setItem('vulcain.studio.dark', String(!dark))
+              setDark(!dark)
+            }} aria-label={dark ? 'Thème clair' : 'Thème sombre'} title={dark ? 'Thème clair' : 'Thème sombre'}>{dark ? <Sun /> : <Moon />}</button>
+            <button className="icon-button" aria-label="Guide de l’atelier" onClick={() => modal('help')} title="Guide de l’atelier"><CircleHelp /></button>
+          </div>
+        </header>
+        {course && <div className="step-bar">
+          <div className="stepper">
+            {(Object.keys(steps) as Step[]).map((key, i) => (
+              <button key={key} aria-current={step === key ? 'step' : undefined} disabled={!!busy || (i === 1 && !course.plan) || (i === 2 && !course.documents)}
+                onClick={() => show(course.id, key)}>
+                <span>{stepIndex > i ? <Check size={14} /> : i + 1}</span>{steps[key]}
+              </button>
+            ))}
+          </div>
+          <button className="profile-line" onClick={() => modal('settings')}>{gradeName[active.grade]} {guide.language} · {guide.target} · {sessionCount(active.count)} <SlidersHorizontal size={15} /></button>
+        </div>}
+        {notification && !overlay && <div className={`status-line ${error ? 'is-error' : ''}`} role={error ? 'alert' : 'status'}>
+          {notification}<button className="icon-button" aria-label="Masquer" onClick={() => { setError(''); setWarning('') }}><X /></button>
+        </div>}
+        {busy && <div className="status-line working" role="status"><LoaderCircle className="spin" size={17} />{busy}<button className="ghost" onClick={() => action.current?.abort()}>Arrêter</button></div>}
+        <div className="studio-scroll" ref={scroll}>
+          {page === 'atelier' && !id && <div className="home-wrap">
+            <div className="home">
+              <img className="mast-art" src="/art/desk.svg" alt="" />
+              <h1>Que prépare-t-on <em>aujourd’hui&nbsp;?</em></h1>
+              <p className="intro">De la première idée à la séquence d’anglais prête pour la classe.</p>
+              {composer}
+              <Inspiration items={topics.slice(otherIdeas ? 3 : 0, otherIdeas ? 6 : 3)} shuffle={() => setOtherIdeas(!otherIdeas)}
+                onPick={topic => launch({ ...withGrade(profile, topic.grade), count: topic.count }, `${topic.title} — ${topic.focus}. ${topic.question}`)} />
+            </div>
+          </div>}
+          {page === 'library' && <Library items={courses} open={open} create={() => go('atelier')} archive={c => {
+            void studio('update_course', { ...ref(workspace, c), archived: !c.archived }).then(refresh).catch(e => setError(errorMessage(e)))
+          }} />}
+          {page === 'program' && <ProgrammePage workspace={workspace} initial={profile} prepare={launch} />}
+          {id && !course && !error && <div className="loading"><LoaderCircle className="spin" /></div>}
+          {course && step === 'discussion' && <div className="thread">
+            {!course.messages.length && !pending && <div className="user-turn">{course.brief}</div>}
+            {course.messages.map((m, index) => m.role === 'user'
+              ? <div className="user-turn" key={index}>{m.text}</div>
+              : <div className="assistant-turn" key={index}>
+                <div className="agent-label"><img src="/art/vulcain.svg" alt="" />Vulcain</div><Markdown text={m.text} />
+              </div>)}
+            {pending && <div className="user-turn">{pending}</div>}
+            {!busy && <>
+              <section className="thread-sources">
+                <div className="row-head"><h3>Supports retenus</h3><button className="ghost" onClick={openSources}>Gérer les supports <ChevronRight size={16} /></button></div>
+                {course.supports.length ? course.supports.map(s => <p key={s.id}><SourceLink source={s} /><small>{s.kind} · {s.publisher}</small></p>) : <p className="subtle">Aucun document pour le moment.</p>}
+              </section>
+              <div className="next-step">
+                {course.plan && <button className="secondary" onClick={() => modal('replan')}>Reproposer un plan</button>}
+                {course.plan ? <button className="primary" onClick={() => show(course.id, 'plan')}>Voir le plan <ArrowRight /></button>
+                  : <button className="primary" onClick={() => void send(true, message.trim())}><ListChecks />Proposer un plan</button>}
+              </div>
+            </>}
+          </div>}
+          {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} />}
+          {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course}
+            save={(kind, text, revision) => run('Enregistrement…', signal => studio('edit_document', { workspace, id: course.id, revision, kind, text }, signal))} />}
+        </div>
+        {course && step === 'discussion' && <div className="thread-foot">{composer}</div>}
+      </main>
+      {overlay === 'sources' && <Supports initial={course?.supports ?? attachments} profile={active} close={close}
+        initialQuery={course && !course.supports.length ? course.title : ''} onSave={list => {
+          close()
+          if (course) void update({ supports: list })
+          else {
+            if (page !== 'atelier') go('atelier')
+            setAttachments(list)
+          }
+        }} />}
+      {overlay === 'settings' && <Settings initial={active} guided={guided} close={close} courseTitle={course?.title}
+        onSave={values => {
+          close()
+          setGuided(values.guided)
+          localStorage.setItem('vulcain.guided', String(values.guided))
+          if (course) void update({ title: values.title, profile: values.profile })
+          else {
+            setProfile(values.profile)
+            localStorage.setItem(`vulcain.profile.${workspace}`, JSON.stringify(values.profile))
+          }
+        }} />}
+      {overlay === 'edit' && course && <PlanEditor course={course} close={close} error={error} busy={!!busy} save={plan => {
+        void run('Enregistrement du plan…', signal => studio('save_plan', { ...ref(workspace, course), plan }, signal))
+      }} />}
+      {overlay === 'review' && course && <Review course={course} report={report} close={close} build={() => {
+        close()
+        void run('Construction des trois fiches…', signal => studio('build_course', { ...ref(workspace, course), confirmed: true, engine }, signal), 'course')
+      }} />}
+      {overlay === 'replan' && course && <Modal title="Reproposer un plan" close={close}>
+        <div className="sheet-content">
+          <p>Un nouveau plan sera préparé à partir de la discussion. Il remplacera le plan actuel, sans effacer les fiches existantes.</p>
+          <label>Consigne facultative<textarea rows={3} maxLength={6000} value={message} onChange={e => setMessage(e.target.value)} /></label>
+        </div>
+        <footer className="sheet-actions"><button className="ghost" onClick={close}>Annuler</button><button className="primary" onClick={() => void send(true, message.trim())}>Remplacer le plan</button></footer>
+      </Modal>}
+      {overlay === 'help' && <Help close={close} />}
+      {overlay === 'mcp' && <Agents close={close} />}
+    </div>
+  )
+}
+
+export default function Studio() {
+  const [workspace, setWorkspace] = useState('')
+  const [workspaces, setWorkspaces] = useState<string[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    getMeta().then(data => {
+      const names = data.workspaces.map(w => w.name).filter(w => w !== '__config__')
+      const stored = localStorage.getItem('vulcain.ws')
+      setWorkspaces(names)
+      if (names.length) setWorkspace(stored && names.includes(stored) ? stored : names[0])
+      else setError('Ajoutez un espace de travail pour démarrer.')
+    }).catch(e => setError(errorMessage(e)))
+  }, [])
+  if (!workspace) return <div className="loading">{error ? <p>{error} <a href="/notes">Ouvrir les notes</a></p> : <LoaderCircle className="spin" />}</div>
+  return <Workshop key={workspace} workspace={workspace} workspaces={workspaces} choose={name => {
+    history.pushState(null, '', location.pathname)
+    localStorage.setItem('vulcain.ws', name)
+    setWorkspace(name)
+  }} />
+}
