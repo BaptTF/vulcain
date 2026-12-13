@@ -87,6 +87,7 @@ export function propose(course: Course, options: Options) {
   return generate(course, options, async complete => {
     const plan = await structured(complete, planSchema, `Mode plan uniquement. Propose ou affine le plan en intégrant la discussion, particulièrement la dernière consigne.
 Un ou deux axes, un objet d’étude précis par axe, une même question ouverte. Prévoir une tâche finale actionnelle, les outils de langue et une progression jusqu’à l’évaluation.
+Les champs question, finalTask, vocabulary et les titres des séances sont destinés à la fiche élève : rédige-les uniquement en anglais, sans traduction.
 Chaque séance respecte le temps imposé. Décris l’objectif et l’activité en français. Utilise seulement un supportId existant ou "" si aucun n’est approprié. Ne produis pas les fiches.`, course.profile.count)
     if (plan.lessons.length !== course.profile.count || plan.lessons.some(l => l.supportId && !course.supports.some(s => s.id === l.supportId))) throw new Error()
     return plan
@@ -96,6 +97,7 @@ Chaque séance respecte le temps imposé. Décris l’objectif et l’activité 
 export function develop(course: Course, plan: Plan, options: Options) {
   return generate(course, options, async complete => {
     const details = await structured(complete, detailSchema, `Développe le plan validé à l’identique, séance par séance. Ne change ni le thème, ni la tâche, ni les supports.
+Ne recopie pas les champs du plan ni les titres : ils sont déjà intégrés aux fiches. Fournis uniquement les champs demandés, chacun en une chaîne de texte concise. Limite steps à 120 mots, answer à 90 mots, les autres champs à 50 mots chacun.
 starter : mise en route ; steps : démarches concrètes d’exploitation avant la mise en pratique ; answer : éléments de réponse et corrigé argumenté pour le professeur ; help : étayage précis, en français.
 En anglais adapté au niveau : instructions (deux à quatre questions ou consignes précises, sans les réponses), challenge (défi pour aller plus loin), takeaway (exit ticket). Les teacherKey sont destinés exclusivement au corrigé professeur.
 Pour la dernière séance, entraîner ou réaliser la tâche finale. criteria : quatre critères observables distincts en français pour cette tâche (réalisation, culture, cohérence, langue), sans barème.`, plan.lessons.length)

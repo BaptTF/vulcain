@@ -43,8 +43,8 @@ export const planSchema = z.strictObject({
   vocabulary: text(600), grammar: text(500), pronunciation: text(500),
   lessons: z.array(lessonSchema).min(1).max(10)
 })
-export const detailSchema = z.strictObject({
-  lessons: z.array(z.strictObject({
+export const detailSchema = z.object({
+  lessons: z.array(z.object({
     starter: text(600), steps: text(1600), instructions: text(1500), answer: text(1100),
     help: text(600), challenge: text(600), takeaway: text(600)
   })).min(1).max(10),

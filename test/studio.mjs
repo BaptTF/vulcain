@@ -226,6 +226,7 @@ try {
   setup('model-b')
   const details = {
     lessons: modelPlan.lessons.map(({ title }) => ({
+      title: 'Unexpected replacement title',
       starter: `Début : ${title}`, steps: 'Faire lire le texte.', instructions: 'Look for the speaker.',
       answer: 'Réponse réservée au professeur.', help: 'Glossaire', challenge: 'Explain why.', takeaway: 'I can now…'
     })),
@@ -234,10 +235,14 @@ try {
   replies.push(JSON.stringify(details))
   const generated = await call(http, 'build_course', { ...ref(proposed), engine: 'model', confirmed: true })
   assert.equal(requests.at(-1).model, 'model-b')
+  assert.ok(generated.documents.student.includes(modelPlan.lessons[0].title))
+  assert.ok(!generated.documents.student.includes('Unexpected replacement title'))
   assert.ok(generated.documents.teacher.includes('Réponse réservée au professeur.'))
   assert.ok(!generated.documents.student.includes('Réponse réservée au professeur.'))
   assert.ok(generated.documents.student.includes('Look for the speaker.'))
-  replies.push('{"lessons": []}')
+  const incomplete = structuredClone(details)
+  delete incomplete.lessons[0].answer
+  replies.push(JSON.stringify(incomplete))
   assert.equal((await api('build_course', { ...ref(generated), confirmed: true, engine: 'model' })).statusCode, 502)
   assert.equal((await api('get_course', { workspace, id: generated.id })).json().revision, generated.revision)
   replies.push('Invalid JSON')
