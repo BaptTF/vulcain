@@ -2,18 +2,23 @@ import type { Course, Lesson, LessonDetails, Plan, Profile, Support } from './co
 import { curriculum, gradeName, type Skill } from './curriculum.js'
 import { fold, topicFor } from './topics.js'
 
+const lessonNumbers = ['une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix']
+
 export function detectProfile(text: string): Partial<Profile> {
   const words = fold(text)
   const result: Partial<Profile> = {}
+  const classes = words.replace(/\b(premieres?|1ere|1re|secondes?|2n?des?) (?=seance|activite|etape|fois|partie|idee|question|personne|guerre)/g, '')
   if (/\b(technologique|techno|stmg|sti2d|st2s|stl|std2a)\b/.test(words)) result.grade = 'technologique'
-  else if (/\b(premieres?|1ere|1re)\b(?! (seance|activite|etape|fois|partie|idee|question|personne|guerre))/.test(words)) result.grade = 'premiere'
-  else if (/\b(secondes?|2des?|2ndes?)\b/.test(words)) result.grade = 'seconde'
+  else if (/\b(premieres?|1ere|1re)\b/.test(classes)) result.grade = 'premiere'
+  else if (/\b2n?des?\b|(?:^|\b(?:en|de|pour|niveau|classe|mes|les|des|aux|nos) )secondes?\b/.test(classes)) result.grade = 'seconde'
   const rank = words.match(/\blv ?([abc])\b/)
   if (rank) result.language = `LV${rank[1].toUpperCase()}` as Profile['language']
-  const numbers = ['une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix']
-  const count = words.match(/\b(10|[1-9]|[a-z]+) seances?\b/)
-  if (count && (Number(count[1]) || numbers.includes(count[1]))) result.count = Number(count[1]) || numbers.indexOf(count[1]) + 1
-  const minutes = words.match(/\b(\d{2,3}) ?min(?:ute)?s?\b/)
+  for (const [, word] of words.matchAll(/\b(10|[1-9]|[a-z]+) seances?\b(?! par\b)/g)) {
+    const count = Number(word) || lessonNumbers.indexOf(word) + 1
+    if (count) result.count = count
+  }
+  const schedule = words.replace(/\b(audio|video|film|extrait|podcast|documentaire|enregistrement)( de)? \d+ ?min(ute)?s?\b/g, '')
+  const minutes = schedule.match(/\b(\d{2,3}) ?min(?:ute)?s?\b/)
   if (minutes && +minutes[1] >= 25 && +minutes[1] <= 120) result.minutes = +minutes[1]
   return result
 }

@@ -41,7 +41,13 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
   const [rail, setRail] = useState(false)
   const [dark, setDark] = useState(() => localStorage.getItem('vulcain.studio.dark') === 'true')
   const [guided, setGuided] = useState(() => localStorage.getItem('vulcain.guided') === 'true')
-  const [profile, setProfile] = useState(() => initialProfile(workspace))
+  const [selection, setSelection] = useState(() => initialProfile(workspace))
+  const [detected, setDetected] = useState<Partial<Profile>>({})
+  const profile = withGrade({ ...selection, ...detected }, detected.grade ?? selection.grade)
+  const setProfile = (next: Profile) => {
+    setSelection(next)
+    setDetected({})
+  }
   const [attachments, setAttachments] = useState<Support[]>([])
   const [courses, setCourses] = useState<Summary[]>([])
   const [current, setCurrent] = useState<Course>()
@@ -75,6 +81,7 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
     setOverlay(null)
     setRail(false)
     setMessage('')
+    setDetected({})
     setPlanMode(false)
     setError('')
     setWarning('')
@@ -220,10 +227,7 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
   const openSources = () => modal('sources')
   const composer = <Composer value={message} setValue={text => {
     setMessage(text)
-    if (!course) setProfile(p => {
-      const detected = detectProfile(text)
-      return withGrade({ ...p, ...detected }, detected.grade ?? p.grade)
-    })
+    if (!course) setDetected(detectProfile(text))
   }} inputRef={input} planMode={planMode} setPlanMode={setPlanMode} profile={active}
   setProfile={course ? undefined : setProfile} onSubmit={() => void send(planMode, message.trim())}
   supports={course?.supports ?? attachments} onRemove={course ? undefined : key => setAttachments(attachments.filter(s => s.id !== key))}
