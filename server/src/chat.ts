@@ -4,6 +4,7 @@ import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai'
 import fs from 'node:fs'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { findWorkspace, loadConfig, type ResolvedWorkspace, type VulcainConfig } from './config.js'
+import { McpRegistry } from './mcp.js'
 import { syncPiModels } from './pisync.js'
 import { openModelRuntime } from './runtime.js'
 import {
@@ -247,11 +248,13 @@ export class PiChatBackend implements ChatBackend {
   private modelRuntimePromise: Promise<ModelRuntime> | null = null
   private runtimeEpoch = 0
   private cachedEpoch = -1
+  private readonly mcpRegistry = new McpRegistry()
 
   refreshModels(): void {
     this.runtimeEpoch += 1
     this.modelRuntime = null
     this.modelRuntimePromise = null
+    this.mcpRegistry.invalidate()
   }
 
   private async getModelRuntime(): Promise<ModelRuntime> {
@@ -280,9 +283,11 @@ export class PiChatBackend implements ChatBackend {
         sessionManager = SessionManager.create(cwd, dir)
       }
     }
+    const mcpTools = await this.mcpRegistry.getTools(loadConfig().tools?.mcpServers)
     const { session, modelFallbackMessage } = await createAgentSession({
       cwd,
       modelRuntime,
+      ...(mcpTools.length > 0 ? { customTools: mcpTools } : {}),
       ...(sessionManager ? { sessionManager } : {})
     })
     if (modelFallbackMessage) console.log(`[vulcain] ${modelFallbackMessage}`)
