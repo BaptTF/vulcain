@@ -1,6 +1,6 @@
 # Vulcain
 
-Vulcain est un atelier de préparation de cours d’anglais pour le lycée. Le même espace est accessible depuis le navigateur et depuis un agent MCP.
+Vulcain est un atelier de préparation de cours d’anglais de la sixième à la terminale. Le même espace est accessible depuis le navigateur et depuis un agent MCP.
 
 - **Discussion** : décrivez votre projet, par exemple « Première LVB, trois séances de 50 minutes sur Ellis Island, avec un podcast final ». Précisez la classe et le groupe. Le trombone ouvre le corpus : documents anglophones, recherche web facultative, liens ou extraits personnels.
 - **Plan** : demandez une proposition dans la discussion ou activez directement le mode plan. Modifiez problématique, axes, objectifs, ordre des séances, activités et supports avant validation.
@@ -11,7 +11,22 @@ Vulcain est un atelier de préparation de cours d’anglais pour le lycée. Le m
 
 Les titres, listes, liens web et tableaux restent modifiables dans Word ou LibreOffice. Vulcain n’intègre pas les images distantes dans le DOCX. Pour modifier les fiches dans Vulcain, conservez les originaux de la séquence ou des copies Markdown.
 
-Le référentiel reprend le [BO du 29 mai 2025](https://www.education.gouv.fr/bo/2025/Hebdo22/MENE2504621A) et son annexe 4 : seconde à partir de 2025–2026, première et terminale générales et technologiques à partir de 2026–2027, hors spécialité. En terminale (`terminale` ou `terminale_technologique` dans MCP), les cibles annuelles sont **B2 en LVA**, B1 en LVB et A2+ / B1 en LVC.
+## Classe et programme
+
+Sélectionnez la classe et le statut de l’anglais dans l’atelier, ou écrivez « 6e LVB, trois séances sur le dragon gallois ». Dans **Programme officiel** ou **Configurer la classe**, choisissez l’année scolaire. Les axes, les références, les supports proposés et les activités dépendent du profil. La LVC est réservée au lycée.
+
+**Collège** · Cibles de l’[annexe 3 du BO du 29 mai 2025](https://www.education.gouv.fr/sites/default/files/annexe-3-programme-d-anglais-pour-les-classes-de-coll-ge-440358.pdf), à partir des rentrées indiquées :
+
+| Classe | `grade` MCP | Rentrée | LVA | LVB | Axes à traiter sur l’année |
+|---|---|---|---|---|---|
+| 6e | `sixieme` | 2025 | A1+ | A1 (bilangue) | Les cinq |
+| 5e | `cinquieme` | 2026 | A2 | A1+ | Cinq sur six, dont le Royaume-Uni |
+| 4e | `quatrieme` | 2027 | A2+ | A1+ | Cinq sur six, dont l’Irlande |
+| 3e | `troisieme` | 2028 | B1 | A2 | Cinq sur six, dont les États-Unis |
+
+Avant ces rentrées, en 5e, 4e et 3e, Vulcain utilise les quatre thèmes du [cycle 4 de 2020](https://www.education.gouv.fr/bo/20/Hebdo31/MENE2018714A.htm), sans quota annuel, conformément au [calendrier Éduscol](https://eduscol.education.gouv.fr/4758/ressources-d-accompagnement-pour-les-langues-vivantes-etrangeres-et-regionales-au-college). Les niveaux affichés sont des repères de progression, pas des minima annuels. En fin de cycle, on attend au moins A2 dans les cinq activités en LV1 (avec B1 possible dans plusieurs) et A2 dans au moins deux activités en LV2.
+
+**Lycée** · [BO du 29 mai 2025](https://www.education.gouv.fr/bo/2025/Hebdo22/MENE2504621A), annexe 4 : seconde à partir de 2025–2026, première et terminale générales et technologiques à partir de 2026–2027, hors spécialité. En terminale (`terminale` ou `terminale_technologique` dans MCP), les cibles annuelles sont **B2 en LVA**, B1 en LVB et A2+ / B1 en LVC.
 
 Le suivi annuel compte les axes des cours construits, à jour et non archivés, par espace, année, groupe, niveau et statut de langue. Il ne certifie pas la conformité du cours et ne présume pas des séances effectivement enseignées. Les niveaux des supports et le barème sont des propositions pédagogiques.
 
@@ -72,6 +87,8 @@ Avec le même `VULCAIN_HOME`, les mêmes chemins de workspaces et éventuellemen
 5. Avec l’accord du professeur, `export_documents` avec `confirmed: true` et `format: "docx"` crée trois fichiers Word dans un nouveau dossier des notes et renvoie leurs chemins relatifs. Sans `format`, ou avec `format: "markdown"`, les copies restent en Markdown.
 
 Chaque modification exige `workspace`, `id` et la dernière `revision` renvoyée. En cas de conflit, relire `get_course` et réconcilier les modifications. Aucun outil n’accepte de chemin de fichier arbitraire, ni l’espace `__config__`.
+
+Exemple : `get_curriculum` avec `{"profile":{"grade":"quatrieme","language":"LVA","year":2026}}` renvoie les quatre thèmes du cycle 4. Reprendre `grade`, `year` (année de rentrée) et le numéro `axis` dans `search_supports`. Utiliser uniquement les numéros de `axes` retournés pour ce profil. Si un changement de programme renvoie `needsAlignment: true`, le plan reste disponible : le revoir avec `save_plan` ou le régénérer avant d’en demander la validation.
 
 ## Journaux d’exploitation
 

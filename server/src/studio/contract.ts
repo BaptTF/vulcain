@@ -3,9 +3,10 @@ import { defaultProfile, docKinds, grades, languages, media, skills, type Progra
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const axis = z.int().min(1).max(6)
+const year = z.int().min(2025).max(2100).describe('Année de rentrée, ex. 2026 pour 2026–2027. Détermine le programme applicable.')
 const profile = z.strictObject({
-  grade: z.enum(grades), language: z.enum(languages), count: z.int().min(1).max(10),
-  minutes: z.int().min(25).max(120), group: z.string().trim().max(60), year: z.int().min(2025).max(2100)
+  grade: z.enum(grades), language: z.enum(languages).describe('LVA ou LVB au collège (LVB bilangue en sixième). LVC au lycée uniquement.'),
+  count: z.int().min(1).max(10), minutes: z.int().min(25).max(120), group: z.string().trim().max(60), year
 })
 const supportId = z.string().regex(/^[\w-]{1,64}$/)
 export const publicUrl = z.url({ protocol: /^https?$/ }).max(2048).refine(raw => {
@@ -69,6 +70,7 @@ export type Course = {
   supports: Support[]
   messages: Turn[]
   plan?: Plan
+  needsAlignment?: boolean
   documents?: Documents
   outdated?: boolean
 }
@@ -83,7 +85,7 @@ const workspace = text(250)
 const locate = { workspace, id: z.uuid() }
 const modify = { ...locate, revision: z.int().positive().describe('Révision courante retournée par get_course.') }
 const engine = z.enum(['model', 'guided']).optional().describe('guided : sans modèle externe. Par défaut : assistant configuré, sinon mode guidé.')
-const selection = { grade: z.enum(grades).optional(), axis: axis.optional() }
+const selection = { grade: z.enum(grades).optional(), year: year.optional(), axis: axis.optional() }
 export const inputs = {
   list_workspaces: z.strictObject({}),
   get_curriculum: z.strictObject({ workspace: workspace.optional(), profile: profile.partial().optional() }),

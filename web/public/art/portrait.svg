@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="wall" x2="1" y2="1"><stop stop-color="#283f45"/><stop offset="1" stop-color="#7c8d78"/></linearGradient>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".68" numOctaves="3" stitchTiles="stitch"/></filter>
+    <path id="tulip" d="M-21-34q3 34 22 34t21-34L7-20 0-41l-8 20Z"/>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h560v260H0Z"/>
+  <path stroke="#c99752" fill="#273839" stroke-width="9" d="M-12-70h112v220H-12ZM461-30h120v157H461Z"/>
+  <path fill="#564732" d="M149 4h223v256H149Z"/>
+  <path fill="#c67c3f" stroke="#ffd787" stroke-width="6" d="M146-4h216v255H146Z"/>
+  <path fill="#382f33" stroke="#764930" stroke-width="6" d="M162 9h184v225H162Z"/>
+  <ellipse fill="#705244" stroke="#f4bf72" stroke-width="5" cx="254" cy="121" rx="81" ry="105"/>
+  <clipPath id="oval"><ellipse cx="254" cy="121" rx="78" ry="102"/></clipPath>
+  <g clip-path="url(#oval)">
+    <path fill="#271e21" d="M216 100c-24 3-18-27-9-34-8-9 7-27 20-25q20-23 49-12c24 0 34 33 19 45l-15 27Z"/>
+    <path fill="#dc9472" d="M237 72q30 2 37-20l11 17-1 12 10 14-10 2q1 20-23 18l3 13 21 9-49 31-31-33 28-16Z"/>
+    <path stroke="#49322e" stroke-width="3" d="m269 81 9-2"/><path stroke="#b3534b" stroke-width="2" d="M276 103h8"/>
+    <path fill="#84a59a" d="m200 131 53 24 31-25 33 16 34 83H173Z"/>
+    <path d="m201 128 53 26 27-23" stroke="#f7d9ad" stroke-width="9" stroke-dasharray="6 2" fill="none"/>
+    <path fill="#45655f" d="m218 153 63 41 39-26-31 65-72-9Z"/>
+  </g>
+  <path fill="#5a3935" d="M0 209h560v51H0Z"/><path fill="#ad6648" d="M0 213h560v31H0Z"/>
+  <g fill="none" stroke="#8baa6a" stroke-width="5"><path d="M414 157Q365 116 368 73m57 84q11-40 49-73m-61 56q22-81 8-98"/></g>
+  <path fill="#467564" d="M418 180q-58-13-79-83 41 5 79 83m-5-9q62-8 98-59-50-4-98 59Z"/>
+  <use href="#tulip" transform="translate(367 79) rotate(-22)" fill="#ed8060"/>
+  <use href="#tulip" transform="translate(419 57) rotate(10)" fill="#f8bd64"/>
+  <use href="#tulip" transform="translate(472 85) rotate(23)" fill="#bc4337"/>
+  <path fill="#eee0b9" d="M383 143h64l-8 14q37 34-4 71h-39q-42-31-6-71Z"/>
+  <path d="M381 175h70m-67 35h63m-58-51h52" stroke="#537677" stroke-width="6"/>
+  <path fill="#c5794d" d="M0 0h26l71 81 14 124-103 31H0Z" opacity=".54"/>
+  <path d="M0 0h560v260H0Z" filter="url(#grain)" opacity=".19"/>
+</svg>

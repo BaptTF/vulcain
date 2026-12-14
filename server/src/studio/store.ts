@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expandHome, findWorkspace, loadConfig, resolveInWorkspace, vulcainHome, type WorkspaceConfig } from '../config.js'
 import { annotate, reference, type Fields } from '../logging.js'
 import type { Copies, Course, Documents, Input, Summary } from './contract.js'
-import { docKinds, effectiveFrom, gradeName } from './curriculum.js'
+import { docKinds, firstSchoolYear, gradeName, languagesFor } from './curriculum.js'
 import { copyName } from './documents.js'
 import { wordDocument } from './docx.js'
 
@@ -17,8 +17,9 @@ export class StudioError extends Error {
 
 const conflict = () => new StudioError(409, 'Cette séquence a été modifiée ailleurs. Rouvrez-la pour charger la dernière version.', 'revision_conflict')
 
-export function validateYear({ grade, year }: Course['profile']) {
-  const start = effectiveFrom(grade)
+export function validateProfile({ grade, year, language }: Course['profile']) {
+  if (!languagesFor(grade).includes(language)) throw new StudioError(400, 'Au collège, choisissez LVA ou LVB. La LVC concerne le lycée.')
+  const start = firstSchoolYear(grade)
   if (year < start) throw new StudioError(400, `Le programme de ${gradeName[grade].toLowerCase()} présenté ici s’applique à partir de la rentrée ${start}.`)
 }
 
@@ -104,7 +105,7 @@ export class CourseStore {
   }
 
   create(workspace: string, fields: Pick<Course, 'title' | 'brief' | 'profile' | 'supports'>) {
-    validateYear(fields.profile)
+    validateProfile(fields.profile)
     const course: Course = {
       ...fields, id: randomUUID(), revision: 1, updated: new Date().toISOString(), archived: false, messages: []
     }
@@ -115,7 +116,7 @@ export class CourseStore {
 
   save(workspace: string, previous: Course, fields: Partial<Course>) {
     const course = { ...previous, ...fields, revision: previous.revision + 1, updated: new Date().toISOString() }
-    validateYear(course.profile)
+    validateProfile(course.profile)
     const result = this.db.prepare('UPDATE courses SET revision = ?, summary = ?, data = ? WHERE workspace = ? AND id = ? AND revision = ?')
       .run(course.revision, JSON.stringify(summary(course)), JSON.stringify(course), this.root(workspace), previous.id, previous.revision)
     if (!result.changes) throw conflict()

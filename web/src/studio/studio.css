@@ -198,7 +198,7 @@ body { margin: 0; }
   & .progress:hover { border-color: var(--green); }
   & .progress span { display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
   & .progress span:first-child { font-size: 13px; margin-bottom: 6px; color: var(--ink); }
-  & .progress div { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: 9px 0 7px; }
+  & .progress div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin: 9px 0 7px; }
   & .progress i { display: block; background: var(--hairline); height: 5px; border-radius: 3px; }
   & .progress i.done { background: var(--green); }
   & .workspace-choice { display: flex; align-items: center; gap: 11px; width: 100%; padding: 19px 4px; border-top: 1px solid var(--hairline); position: relative; text-align: left; }

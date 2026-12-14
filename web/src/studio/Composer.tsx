@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, X } from 'lucide-react'
-import { gradeLevel, gradeName, sessionCount, type Profile, type Support, type Topic } from './api'
-import { counts, gradeOptions, LanguagePick, Picker, withGrade } from './Controls'
+import { gradeName, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
+import { counts, LanguagePick, Picker, withGrade } from './Controls'
 
 const compactGrade = { ...gradeName, technologique: '1re techno', terminale_technologique: 'Tle techno' }
 
@@ -53,7 +53,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           <Paperclip size={19} />{!onRemove && supports.length > 0 && <span>{supports.length}</span>}
         </button>
         {setProfile && <div className="profile-controls">
-          <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options={gradeOptions} onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
+          <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options="grades" onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
             {compactGrade[profile.grade]}
           </Picker>
           <LanguagePick profile={profile} set={setProfile} />
@@ -69,7 +69,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
   )
 }
 
-export function Inspiration({ items, onPick, shuffle }: { items: Topic[]; onPick: (topic: Topic) => void; shuffle: () => void }) {
+export function Inspiration({ items, year, onPick, shuffle }: { items: Topic[]; year: number; onPick: (topic: Topic) => void; shuffle: () => void }) {
   return (
     <section className="ideas">
       <div className="row-head">
@@ -77,15 +77,18 @@ export function Inspiration({ items, onPick, shuffle }: { items: Topic[]; onPick
         <button className="ghost" onClick={shuffle}><RefreshCw size={15} />Autres idées</button>
       </div>
       <div className="idea-grid">
-        {items.map(item => (
-          <button className="idea" key={item.id} onClick={() => onPick(item)}>
-            <div className="cover"><img src={`/art/${item.id}.svg`} alt="" /></div>
-            <div className="idea-caption">
-              <b>{item.title}<ArrowUpRight size={17} /></b>
-              <span>{compactGrade[item.grade]}<i />Axe {item.axes[gradeLevel(item.grade)]}<i />{sessionCount(item.count)}</span>
-            </div>
-          </button>
-        ))}
+        {items.map(item => {
+          const key = programmeKey(item.grade, year)
+          return (
+            <button className="idea" key={item.id} onClick={() => onPick(item)}>
+              <div className="cover"><img src={`/art/${item.id}.svg`} alt="" /></div>
+              <div className="idea-caption">
+                <b>{item.title}<ArrowUpRight size={17} /></b>
+                <span>{compactGrade[item.grade]}<i />{key === 'cycle4' ? 'Thème' : 'Axe'} {item.axes[key]}<i />{sessionCount(item.count)}</span>
+              </div>
+            </button>
+          )
+        })}
       </div>
     </section>
   )

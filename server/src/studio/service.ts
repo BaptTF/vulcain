@@ -1,14 +1,14 @@
 import { annotate, elapsed, isSlow, log, reference, scoped, type Fields } from '../logging.js'
 import { develop, discuss, propose } from './assistant.js'
 import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema } from './contract.js'
-import { curriculum, preparedAxes } from './curriculum.js'
+import { curriculum, isCollege, preparedAxes, programmeKey } from './curriculum.js'
 import { documents } from './documents.js'
 import { detectProfile, shortTitle } from './guided.js'
-import { CourseStore, exportDocuments, StudioError, validateYear } from './store.js'
+import { CourseStore, exportDocuments, StudioError, validateProfile } from './store.js'
 import { searchSupports, topicSupports } from './supports.js'
 
 function programme(db: CourseStore, profile: Profile, workspace?: string) {
-  validateYear(profile)
+  validateProfile(profile)
   return { ...curriculum(profile), prepared: workspace ? preparedAxes(db.list(workspace), profile) : [] }
 }
 
@@ -17,6 +17,7 @@ function check(db: CourseStore, workspace: string, course: Course) {
   const points: string[] = []
   const skills = [...new Set(plan?.lessons.flatMap(l => l.skills))]
   if (!plan) points.push('Établir un plan avant de construire les fiches.')
+  if (course.needsAlignment) points.push('Le programme a changé. Vérifier et enregistrer le plan ou en demander un nouveau.')
   if (plan && plan.lessons.length !== profile.count) points.push('Adapter le nombre de séances à la durée prévue.')
   if (!supports.length) points.push('Ajouter un support authentique en lien avec la problématique.')
   if (supports.some(s => !s.reviewed)) points.push('Vérifier l’accès, les droits de diffusion et le niveau des documents sélectionnés.')
@@ -36,16 +37,31 @@ function ensureSupports(course: Course, plan: Plan) {
   }
 }
 
+function validateAxes(profile: Profile, numbers: number[]) {
+  const guide = curriculum(profile)
+  if (numbers.some(n => n > guide.axes.length)) {
+    throw new StudioError(400, `${guide.grade} · ${guide.year} : choisissez un ${guide.axisLabel.toLowerCase()} de 1 à ${guide.axes.length}.`)
+  }
+}
+
 function savePlan(db: CourseStore, workspace: string, course: Course, plan: Plan) {
+  validateAxes(course.profile, plan.angles.map(a => a.axis))
   ensureSupports(course, plan)
   const changed = JSON.stringify(plan) !== JSON.stringify(course.plan)
   return db.save(workspace, course, {
     profile: { ...course.profile, count: plan.lessons.length }, messages: course.messages,
-    plan, outdated: Boolean(course.documents && (changed || course.outdated))
+    plan, needsAlignment: undefined, outdated: Boolean(course.documents && (changed || course.outdated))
   })
 }
 
 const corpusText = (supports: Course['supports']) => JSON.stringify(supports, (key, value) => key === 'reviewed' ? undefined : value)
+
+function reviseProfile(current: Profile, changes: Partial<Profile> = {}) {
+  const profile = { ...current, ...changes }
+  if (isCollege(profile.grade) && !changes.language && current.language === 'LVC') profile.language = 'LVA'
+  validateProfile(profile)
+  return profile
+}
 
 type Handlers = {
   [A in Action]: (args: Input<A>, signal?: AbortSignal) => Results[A] | Promise<Results[A]>
@@ -118,21 +134,29 @@ export function studioService(db: CourseStore) {
   const handlers: Handlers = {
     list_workspaces: () => ({ workspaces: db.workspaces() }),
     get_curriculum: ({ profile, workspace }) => programme(db, completeProfile(profile), workspace),
-    search_supports: searchSupports,
+    search_supports(args, signal) {
+      if (args.grade) {
+        const profile = completeProfile({ grade: args.grade, ...(args.year && { year: args.year }) })
+        validateProfile(profile)
+        if (args.axis) validateAxes(profile, [args.axis])
+      }
+      return searchSupports(args, signal)
+    },
     list_courses: ({ workspace }) => ({ courses: db.list(workspace) }),
     get_course: args => db.get(args),
     check_course: args => check(db, args.workspace, db.get(args)),
     create_course({ workspace, brief, title, profile, supports }) {
+      const selected = completeProfile({ ...detectProfile(brief), ...profile })
       return db.create(workspace, {
-        brief, title: title ?? shortTitle(brief),
-        profile: completeProfile({ ...detectProfile(brief), ...profile }),
-        supports: supports ?? topicSupports(brief).slice(0, 2)
+        brief, title: title ?? shortTitle(brief, selected), profile: selected,
+        supports: supports ?? topicSupports(brief, selected).slice(0, 2)
       })
     },
     update_course(args) {
       const course = db.get(args)
       const { title = course.title, archived = course.archived, supports = course.supports } = args
-      const profile = { ...course.profile, ...args.profile }
+      const profile = reviseProfile(course.profile, args.profile)
+      const differentProgramme = programmeKey(profile.grade, profile.year) !== programmeKey(course.profile.grade, course.profile.year)
       const changed = title !== course.title || JSON.stringify(profile) !== JSON.stringify(course.profile) ||
         corpusText(supports) !== corpusText(course.supports)
       const plan = course.plan && {
@@ -140,14 +164,14 @@ export function studioService(db: CourseStore) {
         lessons: course.plan.lessons.map(l => l.supportId && !supports.some(s => s.id === l.supportId) ? { ...l, supportId: '' } : l)
       }
       return db.save(args.workspace, course, {
-        archived, title, supports, profile, plan, outdated: Boolean(course.documents && (changed || course.outdated))
+        archived, title, supports, profile, plan, needsAlignment: !!plan && (differentProgramme || course.needsAlignment),
+        outdated: Boolean(course.documents && (changed || course.outdated))
       })
     },
     async discuss_course(args, signal) {
       const course = db.get(args)
       if (!course.plan && args.message !== course.brief) {
-        course.profile = { ...course.profile, ...detectProfile(args.message, course.profile.grade) }
-        validateYear(course.profile)
+        course.profile = reviseProfile(course.profile, detectProfile(args.message, course.profile.grade))
       }
       const { value, ...info } = await discuss(course, args.message, { engine: args.engine, signal })
       signal?.throwIfAborted()
@@ -158,10 +182,9 @@ export function studioService(db: CourseStore) {
       const course = db.get(args)
       if (args.instruction) {
         course.messages.push({ role: 'user', text: args.instruction })
-        const profile = { ...course.profile, ...detectProfile(args.instruction, course.profile.grade) }
+        const profile = reviseProfile(course.profile, detectProfile(args.instruction, course.profile.grade))
         if (course.documents && JSON.stringify(course.profile) !== JSON.stringify(profile)) course.outdated = true
         course.profile = profile
-        validateYear(course.profile)
       }
       const { value, ...info } = await propose(course, { engine: args.engine, signal })
       signal?.throwIfAborted()
@@ -171,6 +194,7 @@ export function studioService(db: CourseStore) {
     async build_course(args, signal) {
       const course = db.get(args)
       if (!course.plan) throw new StudioError(409, 'Un plan est nécessaire avant de construire le cours.')
+      if (course.needsAlignment) throw new StudioError(409, 'Le programme a changé. Vérifiez et enregistrez le plan ou demandez un nouveau plan.')
       if (course.plan.lessons.length !== course.profile.count) throw new StudioError(409, 'Adaptez le nombre de séances du plan avant de le valider.')
       const { value, ...info } = await develop(course, course.plan, { engine: args.engine, signal })
       signal?.throwIfAborted()

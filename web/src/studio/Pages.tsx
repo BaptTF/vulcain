@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Archive, ArchiveRestore, ArrowUpRight, BookOpen, Check, ChevronDown, CircleDashed, Plus, Search } from 'lucide-react'
 import { curriculum, errorMessage, fold, gradeName, sessionCount, studio, type Profile, type Programme, type Summary } from './api'
-import { gradeOptions, OfficialLinks, Outcomes, Picker, ProfileFields } from './Controls'
+import { OfficialLinks, Outcomes, Picker, ProfileFields } from './Controls'
 
 export function Library({ items, open, archive, create }: {
   items: Summary[]; open: (c: Summary) => void; archive: (c: Summary) => void; create: () => void
@@ -17,7 +17,7 @@ export function Library({ items, open, archive, create }: {
       <div className="filters">
         <label className="search-box"><Search /><input type="search" aria-label="Rechercher une séquence" value={query}
           onChange={e => setQuery(e.target.value)} placeholder="Rechercher par titre ou groupe…" /></label>
-        <Picker label="Niveau" value={grade} options={[['', 'Tous les niveaux'], ...gradeOptions]} onChange={setGrade} />
+        <Picker label="Niveau" value={grade} options="allGrades" onChange={setGrade} />
         <button className="secondary" aria-pressed={archived} onClick={() => setArchived(!archived)}><Archive />Archives</button>
       </div>
       {filtered.map(item => (
@@ -64,29 +64,29 @@ export function ProgrammePage({ workspace, profile, set, prepare }: {
   return (
     <div className="inner-page curriculum">
       <h1>Programme officiel</h1>
-      <p>{guide.subject} · En vigueur depuis la rentrée {guide.effectiveFrom}</p>
+      <p>{guide.subject} · Programme applicable à partir de la rentrée {guide.effectiveFrom}</p>
       <ProfileFields profile={profile} set={set} compact />
       <section className="question-card">
-        <h3>Objectif {guide.language} · {guide.target}</h3>
+        <h3>{guide.requiredAxes === null ? 'Repère' : 'Objectif'} {guide.language} · {guide.target}</h3>
         <p>{guide.targetNote}</p>
         <p><b>{guide.annualRule}</b> {guide.sequenceRule}</p>
         <p>{guide.supportRule}</p>
       </section>
       <Outcomes profile={profile} />
       <div className="row-head subhead"><h2>Progression annuelle</h2>
-        <span className="stage-badge">{data ? data.prepared.length : '…'} / 6 axes préparés</span>
+        <span className="stage-badge">{data ? data.prepared.length : '…'} / {guide.axes.length} {guide.axisLabel.toLowerCase()}s préparés</span>
       </div>
       <p className="subtle">Cours construits, à jour et non archivés pour ce niveau, cette langue, ce groupe et cette année. Ce suivi ne mesure pas ce qui a été enseigné.</p>
       {error && <p className="form-error">{error}</p>}
       {guide.axes.map(a => (
-        <details className="fold" key={a.number}>
+        <details className="fold" key={a.title}>
           <summary>
             {data?.prepared.includes(a.number) ? <Check className="ok" /> : <CircleDashed />}
-            <span>Axe {a.number} · {a.title}</span>
+            <span>{guide.axisLabel} {a.number} · {a.title}</span>
             {a.number === 6 && <small>{guide.axisSixRequired ? 'Obligatoire' : 'Recommandé'}</small>}<ChevronDown />
           </summary>
           <p className="subtle">Exemples d’objets d’étude. Sélectionnez une piste pour démarrer une séquence :</p>
-          {a.examples.map(text => <button className="ghost example" key={text} onClick={() => prepare(profile, `Axe ${a.number} : ${text}. Aide-moi à choisir un support et une problématique.`)}>{text}<ArrowUpRight /></button>)}
+          {a.examples.map(text => <button className="ghost example" key={text} onClick={() => prepare(profile, `${guide.axisLabel} ${a.number} : ${text}. Aide-moi à choisir un support et une problématique.`)}>{text}<ArrowUpRight /></button>)}
         </details>
       ))}
       <h3>Textes de référence</h3>

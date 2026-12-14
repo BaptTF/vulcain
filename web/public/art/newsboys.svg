@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e7bf8f"/><stop offset="1" stop-color="#f9e4b6"/></linearGradient>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" stitchTiles="stitch"/></filter>
+    <pattern id="columns" width="19" height="61" patternUnits="userSpaceOnUse" y="133">
+      <path fill="#715b53" d="M0 0h19v61H0Z"/><path fill="#e2c9a1" d="M1 0h12v58H1Z"/>
+    </pattern>
+    <pattern id="lines" width="38" height="7" patternUnits="userSpaceOnUse"><path d="M0 1h33" stroke="#796b55" stroke-width="3"/></pattern>
+    <g id="paper">
+      <path fill="#f4e4ba" stroke="#8b795e" stroke-width="2" d="M0 0h158v167H0Z"/>
+      <path fill="url(#lines)" d="M7 38h144v124H7Z"/><path fill="#55473f" d="M8 11h145v17H8ZM7 40h66v54H7Z"/>
+      <path stroke="#55473f" stroke-width="3" d="M7 32h144"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h560v260H0Z"/>
+  <circle cx="162" cy="74" r="60" fill="#ffe4a3"/>
+  <path fill="#bb8763" d="M0 152V91h56v19h33V91h62v33h50V74h26v42h38V90h61v33h44v-10h45V85h51v21h54V55h40v154H0Z"/>
+  <path fill="#806453" d="M0 167V98h55v36h69v-21h34v24h72v-14h98v76H0Z"/>
+  <path fill="#ede3c3" d="m314 128 23-18h17c-1-23 8-44 26-52V41h6V24h5v17h5v17q27 13 26 52h16l22 18Z"/>
+  <path d="M363 111c-2-25 15-45 21-49m33 49q0-36-25-49m-3 0v48m13 0q1-32-10-49" stroke="#9b7e61" stroke-width="6" fill="none"/>
+  <path fill="url(#columns)" d="M268 136h221v58H268Z"/><path d="M258 132h244m-156-20h83" stroke="#ecd1a5" stroke-width="8"/>
+  <path fill="#4b4141" d="m0 160 216 16 344-7v91H0Z"/>
+  <use href="#paper" transform="translate(59 134) rotate(-27)"/>
+  <use href="#paper" transform="translate(110 78) rotate(-10)"/>
+  <use href="#paper" transform="translate(198 70) rotate(14)"/>
+  <path fill="#423b36" d="m0 166 49 18 282 19 119 25 110-37v69H0Z"/>
+  <path fill="#ac5334" d="m13 163 336 43-8 54H57Z"/>
+  <path fill="none" stroke="#793b2c" stroke-width="10" d="m45 183 297 36"/>
+  <path fill="#ddb479" d="m205 202 32 3-4 36-33-3Z"/><path fill="#815737" d="m210 224 16 2-2 6-15-2Z"/>
+  <path d="M0 0h560v260H0Z" filter="url(#grain)" opacity=".21"/>
+</svg>

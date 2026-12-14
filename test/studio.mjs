@@ -11,6 +11,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { registerStudio } from '../server/dist/studio/http.js'
 import { registerRequestLogs } from '../server/dist/http-logging.js'
 import { createLog, requestId } from '../server/dist/logging.js'
+import { curriculum, defaultProfile, programmeKey } from '../server/dist/studio/curriculum.js'
+import { detectProfile, guidedPlan, guidedDetails, shortTitle } from '../server/dist/studio/guided.js'
+import { ideasFor } from '../server/dist/studio/topics.js'
+import { topicSupports } from '../server/dist/studio/supports.js'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-studio-test-'))
 const token = randomUUID()
@@ -270,6 +274,115 @@ try {
   assert.equal(adapted.profile.language, 'LVA')
   console.log('PASS Terminale: B2 guided course, technology track, support filters and annual progression')
 
+  const college = [
+    ['sixieme', 'Sixième', 2025, 'A1+', 'A1', 5, 'Arts et expression des sentiments', '6e, séance sur le dragon gallois', 4],
+    ['cinquieme', 'Cinquième', 2026, 'A2', 'A1+', 13, 'Le Royaume-Uni', 'Pour mes cinquièmes, à Londres en métro', 6],
+    ['quatrieme', 'Quatrième', 2027, 'A2+', 'A1+', 20, 'L’Irlande', '4ᵉ : le pont de Dublin', 6],
+    ['troisieme', 'Troisième', 2028, 'B1', 'A2', 28, 'Les États-Unis', 'En 3ème, le travail des enfants', 2]
+  ]
+  assert.deepEqual(JSON.parse(resource.contents[0].text).slice(0, 4).map(g => g.grade), college.map(row => row[1]))
+  for (const [grade, name, year, LVA, LVB, firstPage, lastAxis, brief, expected] of college) {
+    const profile = { grade, year, group: 'Collège' }
+    const guide = await call(stdio, 'get_curriculum', { profile })
+    assert.equal(guide.grade, name)
+    assert.equal(guide.effectiveFrom, year)
+    assert.deepEqual(guide.levels, { LVA, LVB })
+    assert.equal(guide.target, LVA)
+    assert.equal(guide.requiredAxes, 5)
+    assert.equal(guide.axisSixRequired, grade !== 'sixieme')
+    assert.equal(guide.axes.length, grade === 'sixieme' ? 5 : 6)
+    assert.equal(guide.axes.at(-1).title, lastAxis)
+    assert.ok(guide.axes.every(a => a.examples.length >= 2))
+    assert.ok(guide.annex.includes('440358.pdf#page=' + firstPage))
+    const other = (await api('get_curriculum', { profile: { ...profile, language: 'LVB' } })).json()
+    assert.equal(other.target, LVB)
+    assert.ok(other.outcomes.interaction)
+    assert.equal((await api('get_curriculum', { profile: { ...profile, language: 'LVC' } })).statusCode, 400)
+    if (year > 2025) {
+      const previous = await call(http, 'get_curriculum', { profile: { ...profile, year: year - 1, language: 'LVB' } })
+      assert.equal(previous.effectiveFrom, 2020)
+      assert.equal(previous.newProgrammeFrom, year)
+      assert.equal(previous.target, grade === 'cinquieme' ? 'A1' : LVB)
+      assert.match(previous.targetNote, /au moins deux activités/)
+      assert.equal(previous.requiredAxes, null)
+      assert.equal(previous.axisSixRequired, false)
+      assert.deepEqual(previous.axes.map(a => a.title), ['Langages', 'École et société', 'Voyages et migrations', 'Rencontres avec d’autres cultures'])
+      assert.match(previous.annualRule, new RegExp(`sans quota annuel.*${year}`))
+      assert.match(previous.outcomesSource, /attendus/)
+      assert.equal((await api('search_supports', { grade, year: year - 1, axis: 5 })).statusCode, 400)
+    }
+    const draft = await call(http, 'create_course', { workspace, brief, profile: { year, group: profile.group, count: 3 } })
+    assert.equal(draft.profile.grade, grade)
+    assert.ok(draft.supports[0].teacherKey)
+    const search = await call(stdio, 'search_supports', { grade, year, axis: expected })
+    assert.ok(search.results.some(s => s.id === draft.supports[0].id))
+    const prepared = await call(stdio, 'plan_course', ref(draft))
+    assert.equal(prepared.plan.angles[0].axis, expected)
+    const built = await call(http, 'build_course', { ...ref(prepared), confirmed: true })
+    assert.match(built.documents.teacher, new RegExp(`${name} LVA.*Cible annuelle ${LVA.replace('+', '\\+')}`))
+    assert.match(built.documents.teacher, /Annexe 3 · Programme d’anglais du collège/)
+    assert.ok(!built.documents.student.includes(draft.supports[0].teacherKey))
+    assert.doesNotMatch(built.documents.student, /counterargument|evidence|Corrigé|lycée|problématique/)
+    assert.match(built.documents.assessment, /Total.*20/)
+    assert.deepEqual((await call(http, 'get_curriculum', { workspace, profile })).prepared, [expected])
+    assert.deepEqual((await call(http, 'get_curriculum', { workspace, profile: { ...profile, year: year + 1 } })).prepared, [])
+    if (grade === 'troisieme') assert.match(built.documents.student, /your opinion/)
+    for (const y of new Set([year, 2026])) {
+      const p = { ...defaultProfile(), grade, year: y, language: 'LVB' }
+      const ideas = ideasFor(p)
+      assert.ok(ideas.length >= 6)
+      for (const t of ideas.slice(0, 6)) {
+        const text = `${t.title} — ${t.focus}. ${t.question}`
+        const course = { profile: p, title: shortTitle(text, p), brief: text, supports: topicSupports(text, p), messages: [] }
+        assert.ok(fs.existsSync(`web/public/art/${t.id}.svg`))
+        assert.equal(course.title, t.title)
+        assert.deepEqual(course.supports.map(s => s.id), t.sources)
+        const plan = guidedPlan(course)
+        assert.equal(plan.angles[0].axis, t.axes[programmeKey(grade, y)])
+        assert.ok(curriculum(p).axes[plan.angles[0].axis - 1])
+        assert.equal(guidedDetails(course, plan).lessons.length, p.count)
+      }
+    }
+  }
+  console.log('PASS collège: four dated programmes, both languages, cycle 4, local sources, suggested projects and separated documents')
+
+  assert.deepEqual(detectProfile('La 3e séance, la quatrième étape et la 6ème question.'), {})
+  assert.deepEqual(detectProfile('5ème LV2, rentrée 2026, en 2 séances.'), { grade: 'cinquieme', language: 'LVB', year: 2026, count: 2 })
+  assert.equal(detectProfile('Séquence pour ma 4eB, première séance.').grade, 'quatrieme')
+  assert.equal(detectProfile('En sixième : la troisième personne du singulier').grade, 'sixieme')
+  assert.equal(detectProfile('Première, puis une 3e activité de 60 secondes').grade, 'premiere')
+  const beginner = await call(stdio, 'create_course', { workspace, brief: '6e LVB, un podcast sur le dragon gallois en dix séances. Axe 6.' })
+  const advice = await call(http, 'discuss_course', { ...ref(beginner), message: 'Comment différencier ?' })
+  assert.match(advice.messages.at(-1).text, /répéter.*à deux/)
+  const firstPlan = await call(stdio, 'plan_course', ref(advice))
+  assert.equal(firstPlan.plan.lessons.length, 10)
+  assert.match(firstPlan.plan.finalTask, /podcast.*two short sentences/)
+  assert.equal(firstPlan.plan.angles[0].axis, 4)
+  assert.equal((await api('save_plan', { ...ref(firstPlan), plan: { ...firstPlan.plan, angles: [{ axis: 6, focus: 'Non défini' }] } })).statusCode, 400)
+  const firstPack = await call(http, 'build_course', { ...ref(firstPlan), confirmed: true })
+  const firstWord = await call(stdio, 'export_documents', { ...ref(firstPack), confirmed: true, format: 'docx' })
+  assert.match(strFromU8(readWord(firstWord.files.teacher)['word/document.xml']), /Le dragon est rouge/)
+  assert.doesNotMatch(strFromU8(readWord(firstWord.files.student)['word/document.xml']), /Le dragon est rouge|Corrigé/)
+  assert.match(strFromU8(readWord(firstWord.files.assessment)['word/document.xml']), /<w:tbl>.*énoncés très courts/s)
+
+  const ireland = await call(http, 'create_course', { workspace, brief: 'Quatrième, visite de Dublin', profile: { year: 2027 } })
+  const visit = await call(stdio, 'plan_course', ref(ireland))
+  const transition = await call(http, 'update_course', { ...ref(visit), profile: { year: 2026 } })
+  assert.equal(transition.needsAlignment, true)
+  assert.deepEqual(transition.plan, visit.plan)
+  assert.equal((await api('build_course', { ...ref(transition), confirmed: true })).statusCode, 409)
+  assert.equal((await api('save_plan', { ...ref(transition), plan: visit.plan })).statusCode, 400)
+  const aligned = await call(http, 'plan_course', ref(transition))
+  assert.ok(!aligned.needsAlignment)
+  assert.equal(aligned.plan.angles[0].axis, 3)
+  const cycle = await call(stdio, 'build_course', { ...ref(aligned), confirmed: true })
+  assert.match(cycle.documents.teacher, /Thème 3 · Voyages et migrations/)
+  assert.match(cycle.documents.teacher, /Repère de progression A2\+/)
+  assert.doesNotMatch(cycle.documents.teacher, /Cible annuelle|axe 6|lycée/)
+  assert.deepEqual((await call(http, 'check_course', { workspace, id: cycle.id })).programme.prepared, [3])
+  assert.equal((await api('update_course', { ...ref(cycle), profile: { language: 'LVC' } })).statusCode, 400)
+  console.log('PASS collège: grade detection, A1 scaffolding, DOCX, curriculum change without losing a plan or validating obsolete axes')
+
   const lessons = await call(http, 'search_supports', {})
   assert.ok(lessons.results.every(s => s.studentPrompt && s.teacherKey))
   const byAxis = await call(http, 'search_supports', { grade: 'seconde', axis: 6 })
@@ -361,6 +474,16 @@ try {
   replies.push(JSON.stringify(incomplete))
   assert.equal((await api('build_course', { ...ref(generated), confirmed: true, engine: 'model' })).statusCode, 502)
   assert.equal((await api('get_course', { workspace, id: generated.id })).json().revision, generated.revision)
+  const junior = await call(http, 'create_course', { workspace, brief: '6e LVB, une séance sur le dragon gallois.' })
+  const lesson = { ...modelPlan, lessons: [{ ...modelPlan.lessons[0], supportId: 'welsh-flag' }], angles: [{ axis: 6, focus: 'N’existe pas en sixième' }] }
+  replies.push(JSON.stringify(lesson))
+  assert.equal((await api('plan_course', { ...ref(junior), engine: 'model' })).statusCode, 502)
+  assert.match(JSON.stringify(requests.at(-1).messages), /Collège, Sixième LVB.*A1.*pointer.*Imaginaire, contes et légendes/)
+  assert.equal((await api('get_course', { workspace, id: junior.id })).json().revision, junior.revision)
+  replies.push(JSON.stringify({ ...lesson, question: 'What is on the flag?', angles: [{ axis: 4, focus: 'Wales' }] }))
+  const valid = await call(http, 'plan_course', { ...ref(junior), engine: 'model' })
+  assert.equal(valid.engine, 'model')
+  assert.equal(valid.plan.angles[0].axis, 4)
   replies.push('Invalid JSON')
   assert.equal((await api('plan_course', ref(generated))).statusCode, 502)
   const another = await call(http, 'create_course', { workspace, brief: 'Voyager en train' })

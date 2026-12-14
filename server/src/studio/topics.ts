@@ -1,11 +1,11 @@
-import type { Grade, gradeLevel } from './curriculum.js'
+import { gradeLevel, isCollege, programmeKey, type Grade } from './curriculum.js'
 
 export interface Topic {
   id: string
   title: string
   grade: Grade
   count: number
-  axes: Record<ReturnType<typeof gradeLevel>, number>
+  axes: Partial<Record<ReturnType<typeof programmeKey>, number>>
   keywords: string
   focus: string
   question: string
@@ -16,7 +16,7 @@ export interface Topic {
   sources: string[]
 }
 
-export const topics: Topic[] = [
+const topics: Topic[] = [
   {
     id: 'liberty', title: 'The American Dream', grade: 'premiere', count: 5, axes: { seconde: 3, premiere: 6, terminale: 3 },
     keywords: 'american dream|rêve américain|ellis island|immigration américaine|liberty|new york|immigration aux états-unis|lazarus',
@@ -162,15 +162,125 @@ export const topics: Topic[] = [
   }
 ]
 
-export function fold(text: string) {
-  return text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim()
+const college: Topic[] = [
+  {
+    id: 'dragon', title: 'The Welsh Dragon', grade: 'sixieme', count: 3, axes: { sixieme: 4, cinquieme: 3, quatrieme: 5, cycle4: 1 },
+    keywords: 'dragon|dragons|pays de galles|wales|welsh|légende galloise|dinas emrys|drapeau gallois',
+    focus: 'Du dragon de la légende de Dinas Emrys au drapeau gallois', question: 'Which dragon is on the flag?',
+    task: 'Make a flag card for a visitor to Wales. Draw the dragon and describe it.',
+    vocabulary: 'a dragon, a flag, red, white, a castle, a lake', grammar: 'Identifier avec This is… et décrire avec It is…',
+    pronunciation: 'Frapper la première syllabe de DRAGon. Faire entendre le /w/ de Wales et white.', sources: ['welsh-flag', 'dinas']
+  },
+  {
+    id: 'school', title: 'The School Bell', grade: 'sixieme', count: 3, axes: { sixieme: 2, cinquieme: 4, cycle4: 2 },
+    keywords: 'school|école|journée de classe|rythmes scolaires|emploi du temps|uniforme|clubs à l’école|school day|timetable',
+    focus: 'Une journée de classe dans deux établissements de Lewisham, à Londres', question: 'When does school start and finish?',
+    task: 'Help a new pupil at a London school. Give the start and finish times.',
+    vocabulary: 'school, break, lunch, at, start, finish', grammar: 'Demander l’heure avec What time…? et répondre avec at.',
+    pronunciation: 'Distinguer thirteen et thirty ; s’entraîner à dire les heures par groupes de mots.', sources: ['trinity', 'addey']
+  },
+  {
+    id: 'yosemite', title: 'Bears of Yosemite', grade: 'sixieme', count: 3, axes: { sixieme: 3, cinquieme: 2, troisieme: 6, cycle4: 4 },
+    keywords: 'ours|bears|bear|yosemite|parcs nationaux américains|animaux|wild animals|wildlife|californie|national parks',
+    focus: 'Les couleurs et le régime alimentaire de l’ours noir au parc de Yosemite', question: 'Is a black bear always black?',
+    task: 'Make a bear card for young visitors to Yosemite. Show a colour and a food.',
+    vocabulary: 'a bear, black, brown, berries, grass, to eat', grammar: 'Décrire avec It can be… et It eats…',
+    pronunciation: 'Distinguer bear et beer ; marquer le pluriel de berries.', sources: ['bear']
+  },
+  {
+    id: 'london', title: 'Take the Tube', grade: 'cinquieme', count: 3, axes: { sixieme: 2, cinquieme: 6, quatrieme: 3, troisieme: 3, cycle4: 3 },
+    keywords: 'londres|london|métro|tube|transports|metro londonien|moyens de déplacement|royaume-uni aux multiples identités',
+    focus: 'Se repérer dans le centre de Londres avec le plan du métro', question: 'How can we get to London Bridge?',
+    task: 'Guide a visitor from Westminster to London Bridge. Point to each stop on the map.',
+    vocabulary: 'a line, a station, a stop, next, take, get off', grammar: 'Guider avec l’impératif et situer avec from, to et at.',
+    pronunciation: 'Travailler le /ʌ/ de London et la syllabe accentuée des noms de stations.', sources: ['tube']
+  },
+  {
+    id: 'portrait', title: 'A Portrait in Bloom', grade: 'cinquieme', count: 3, axes: { sixieme: 1, cinquieme: 1, quatrieme: 5, troisieme: 6, cycle4: 1 },
+    keywords: 'portrait|portraits|copley|mrs watson|peinture|painting|yearbook',
+    focus: 'Les objets d’un portrait de John Singleton Copley dans l’Amérique du XVIIIe siècle', question: 'What can a portrait tell us?',
+    task: 'Make a museum label for Mrs Watson. Describe her clothes and one object.',
+    vocabulary: 'a dress, a flower, a vase, a hand, to wear, to hold', grammar: 'Décrire une scène avec She is wearing… et She is holding…',
+    pronunciation: 'Travailler le /h/ de hand et hold, puis le son final de wearing.', sources: ['watson']
+  },
+  {
+    id: 'dublin', title: 'Across the Liffey', grade: 'quatrieme', count: 3, axes: { sixieme: 3, cinquieme: 5, quatrieme: 6, troisieme: 3, cycle4: 3 },
+    keywords: 'dublin|liffey|irlande|ireland|irish bridge|ha penny bridge|ha’penny|pont de dublin',
+    focus: 'À Dublin, le nom du Ha’penny Bridge raconte la vie des piétons', question: 'Why is it called the Ha’penny Bridge?',
+    task: 'Welcome visitors to Dublin. Show the bridge and tell the story of its name.',
+    vocabulary: 'a bridge, a river, a name, a penny, to pay, to cross', grammar: 'Nommer avec It is called… ; opposer now et then avec pay et paid.',
+    pronunciation: 'Répéter Liffey et Dublin en accentuant la première syllabe.', sources: ['liffey']
+  },
+  {
+    id: 'hurling', title: 'Game Day in Ireland', grade: 'quatrieme', count: 3, axes: { sixieme: 2, cinquieme: 4, quatrieme: 1, cycle4: 4 },
+    keywords: 'hurling|sports|sport|sports populaires|football gaélique|gaelic football|sports irlandais',
+    focus: 'Le hurling et le football gaélique, deux sports au cœur de la vie irlandaise', question: 'What makes hurling different?',
+    task: 'Introduce hurling to our sports club. Draw the pitch and show how to score.',
+    vocabulary: 'a team, a ball, a goal, a point, a stick, to score', grammar: 'Compter avec There are… et expliquer une règle avec You can…',
+    pronunciation: 'Accentuer la deuxième syllabe de fifteen ; distinguer ball et goal.', sources: ['gaa']
+  },
+  {
+    id: 'space', title: 'Hello, Earth!', grade: 'quatrieme', count: 3, axes: { sixieme: 5, cinquieme: 3, quatrieme: 2, troisieme: 6, cycle4: 3 },
+    keywords: 'terre vue de la lune|espace|apollo|earthrise|nasa|conquête spatiale|astronautes|space|lune|moon',
+    focus: 'Le lever de Terre photographié par Bill Anders lors de la mission Apollo 8', question: 'What did the astronauts see?',
+    task: 'Send a postcard from Apollo 8 to our class. Draw the view and describe it.',
+    vocabulary: 'Earth, the Moon, blue, grey, above, the sky', grammar: 'Situer avec above et below ; passer de I can see… à We saw…',
+    pronunciation: 'Faire entendre le son final de Earth ; allonger la voyelle de Moon.', sources: ['anders']
+  },
+  {
+    id: 'newsboys', title: 'Kids at Work', grade: 'troisieme', count: 4, axes: { quatrieme: 5, troisieme: 2, cycle4: 2 },
+    keywords: 'child labour|child labor|travail des enfants|teen jobs|petits boulots|newsboys|kids at work|lewis hine',
+    focus: 'Un travail après l’école ? Les photographies du travail des enfants aux États-Unis au début du XXe siècle', question: 'How did work change a child’s day?',
+    task: 'Make an exhibition panel for our school. Describe two jobs and ask visitors a question.',
+    vocabulary: 'work, a child, a newspaper, to sell, a messenger, late', grammar: 'Raconter une journée avec worked, sold et finished.',
+    pronunciation: 'Distinguer les finales de worked et started. Marquer la première syllabe de NEWSpaper.', sources: ['kids-work']
+  },
+  {
+    id: 'liberty', title: 'Arriving at Ellis Island', grade: 'troisieme', count: 4, axes: { cinquieme: 5, troisieme: 3, cycle4: 3 },
+    keywords: 'ellis island|immigration|immigration américaine|statue de la liberté|new york|american dream|rêve américain|migrations',
+    focus: 'L’arrivée des migrants à Ellis Island vue dans une photographie de la Library of Congress', question: 'What was it like to arrive at Ellis Island?',
+    task: 'Record a museum guide. Describe the people in the photo and imagine one question they had.',
+    vocabulary: 'a queue, a desk, to wait, to arrive, an official, to ask', grammar: 'Distinguer ce qu’on voit avec I can see… et ce qu’on imagine avec Maybe…',
+    pronunciation: 'Accentuer le début de Island et ne pas prononcer le s.', sources: ['ellis']
+  },
+  {
+    id: 'rights', title: 'Signs of Change', grade: 'troisieme', count: 4, axes: { quatrieme: 5, troisieme: 5, cycle4: 1 },
+    keywords: 'civil rights|droits civiques|martin luther king|mlk|marche sur washington|ségrégation|engagement|égalité',
+    focus: 'La marche sur Washington de 1963 à hauteur d’enfant dans les archives américaines', question: 'How can a sign give someone a voice?',
+    task: 'Choose a photo for our class exhibition. Write a caption about the march and the people in it.',
+    vocabulary: 'a sign, a crowd, to march, to ask for, a voice, equal rights', grammar: 'Dire ce que les participants demandaient avec wanted et asked for.',
+    pronunciation: 'Marquer les mots forts d’un slogan et la consonne finale de march.', sources: ['march']
+  }
+]
+
+type Selection = { grade: Grade; year: number }
+export function topicsFor(selection?: Selection) {
+  if (!selection) return [...topics, ...college]
+  if (!isCollege(selection.grade)) return topics
+  const key = programmeKey(selection.grade, selection.year)
+  return college.filter(t => t.axes[key])
 }
 
-export function topicFor(text: string): Topic | undefined {
+export function ideasFor(profile: Selection) {
+  if (isCollege(profile.grade)) {
+    return topicsFor(profile)
+      .sort((a, b) => Number(b.grade === profile.grade) - Number(a.grade === profile.grade))
+      .map(t => ({ ...t, grade: profile.grade }))
+  }
+  return gradeLevel(profile.grade) === 'terminale'
+    ? [...topics.filter(t => t.grade === 'terminale'), ...topics.slice(0, 4)].map(t => ({ ...t, grade: profile.grade }))
+    : topics
+}
+
+export function fold(text: string) {
+  return text.toLowerCase().normalize('NFKD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+export function topicFor(text: string, selection?: Selection): Topic | undefined {
   const phrase = ` ${fold(text)} `
   let best: Topic | undefined
   let score = 0
-  for (const topic of topics) {
+  for (const topic of topicsFor(selection)) {
     const words = [topic.title, ...topic.keywords.split('|')].map(fold)
     const hit = Math.max(...words.filter(word => phrase.includes(` ${word} `)).map(word => word.length))
     if (hit > score) {

@@ -3,7 +3,7 @@ import type { Action, Course, Input, Results } from '../../../server/src/studio/
 
 export type { Action, Copies, Course, Generation, Input, Lesson, Plan, Profile, Report, Results, Search, Summary, Support } from '../../../server/src/studio/contract'
 export * from '../../../server/src/studio/curriculum'
-export { topics, topicFor, fold, type Topic } from '../../../server/src/studio/topics'
+export { ideasFor, fold, type Topic } from '../../../server/src/studio/topics'
 export { detectProfile } from '../../../server/src/studio/guided'
 
 export function studio<A extends Action>(action: A, input: Input<A>, signal?: AbortSignal) {

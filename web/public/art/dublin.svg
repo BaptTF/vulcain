@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 260">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#dc8073"/><stop offset="1" stop-color="#ffda93"/></linearGradient>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#ffa67c"/><stop offset="1" stop-color="#613551"/></linearGradient>
+    <pattern id="houses" width="78" height="100" patternUnits="userSpaceOnUse" y="70">
+      <path d="M0 11h40v95H0Z" fill="#864353"/><path d="M40 2h38v90H40Z" fill="#af6054"/>
+      <path stroke="#ffb671" stroke-width="6" stroke-dasharray="7 8" d="M11 24v51m16-51v51M51 10v61m16-61v61"/>
+      <path stroke="#5b3546" stroke-width="6" d="M0 12h40m0-9h39"/>
+    </pattern>
+    <g id="lamp" fill="none" stroke="#4a3445" stroke-width="4">
+      <path d="M0 0v-45q0-14-16-9m16 9q0-14 16-9"/>
+      <path fill="#ffeba8" d="M-20-53h12l-3 14h-7Zm29 0h12l-3 14h-7Z"/>
+    </g>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".6" numOctaves="3" stitchTiles="stitch"/></filter>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h560v170H0Z"/>
+  <circle cx="359" cy="91" r="59" fill="#ffedae"/>
+  <path fill="#ffd393" d="M0 49h126l65 4-67 3H0Zm303 17 62-4 114 4-79 3Z"/>
+  <path fill="#9f5560" d="M0 142V65h72v38h53V87h36v35h40v-12h26V92h9V78h3l5-47 5 47h4v14h10v23h27V94h37v23h55V84h25v34h67V74h86v88Z"/>
+  <path d="M0 75h67v-9h8v10h45v19h40v9h38v54H0Zm560 0h-67v-9h-12v18h-55v10h-45v65h179Z" fill="url(#houses)"/>
+  <path fill="url(#water)" d="M0 154h560v106H0Z"/>
+  <path fill="#fbc38b" d="m237 163 198 4-119 6 111 4-36 7-96 1 76-9-137-1 67-6Zm43 29 91-2-22 5 55 7-118-6Zm59 24 31 4-112-3Z"/>
+  <path fill="#43354a" d="M0 156Q280 26 560 156v39Q288 57 0 195Z"/>
+  <g fill="none">
+    <path d="M0 151Q280 19 560 151" stroke="#ffddb2" stroke-width="18" stroke-dasharray="3 4"/>
+    <path d="M0 143Q280 10 560 143M0 160Q280 28 560 160" stroke="#fff1cf" stroke-width="4"/>
+    <path d="M0 168Q280 35 560 168" stroke="#efb08b" stroke-width="7" stroke-dasharray="3 5"/>
+    <path d="M0 220q290-95 560 0" stroke="#643c56" stroke-width="5" opacity=".65"/>
+  </g>
+  <use href="#lamp" x="280" y="95"/><use href="#lamp" x="110" y="120"/><use href="#lamp" x="450" y="120"/>
+  <path fill="#362e41" d="M0 165h68v30L0 211Zm560 0h-68v30l68 16Z"/>
+  <path d="M0 0h560v260H0Z" filter="url(#grain)" opacity=".15"/>
+</svg>

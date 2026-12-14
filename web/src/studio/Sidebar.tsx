@@ -47,7 +47,7 @@ export function Sidebar({ page, courseId, workspace, onOpenFolder, choose, profi
           <span><strong>Progression annuelle</strong><ChevronRight size={15} /></span>
           <span>{gradeName[profile.grade]} {profile.language} {profile.group}</span>
           <div>{guide.axes.map(a => <i key={a.number} className={axes.includes(a.number) ? 'done' : ''} />)}</div>
-          <span>{axes.length} axe{axes.length !== 1 ? 's' : ''} préparé{axes.length !== 1 ? 's' : ''} sur 6</span>
+          <span>{axes.length} {guide.axisLabel.toLowerCase()}{axes.length !== 1 ? 's' : ''} préparé{axes.length !== 1 ? 's' : ''} sur {guide.axes.length}</span>
         </button>
         <nav>
           <button onClick={() => modal('mcp')}><Plug />Connecter un agent</button>

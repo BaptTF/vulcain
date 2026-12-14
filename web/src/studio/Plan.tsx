@@ -24,8 +24,9 @@ export function PlanEditor({ course, close, save, error, busy }: {
           <label>Problématique<textarea aria-label="Problématique" rows={2} maxLength={400} required value={plan.question} onChange={e => field('question', e.target.value)} /></label>
           {plan.angles.map((angle, i) => (
             <div className="form-grid" key={i}>
-              <label>Axe {i ? 'associé' : 'principal'}
-                <select value={angle.axis} onChange={e => field('angles', plan.angles.map((a, n) => n === i ? { ...a, axis: +e.target.value } : a))}>
+              <label>{guide.axisLabel} {i ? 'associé' : 'principal'}
+                <select required value={angle.axis <= guide.axes.length ? angle.axis : ''} onChange={e => field('angles', plan.angles.map((a, n) => n === i ? { ...a, axis: +e.target.value } : a))}>
+                  {angle.axis > guide.axes.length && <option value="" disabled>Choisir un {guide.axisLabel.toLowerCase()}</option>}
                   {guide.axes.map(a => <option key={a.number} value={a.number} disabled={plan.angles.some((x, n) => n !== i && x.axis === a.number)}>{a.number} · {a.title}</option>)}
                 </select>
               </label>
@@ -34,7 +35,7 @@ export function PlanEditor({ course, close, save, error, busy }: {
           ))}
           <button type="button" className="ghost inline" onClick={() => field('angles', plan.angles.length === 1
             ? [...plan.angles, { axis: plan.angles[0].axis === 1 ? 2 : 1, focus: '' }] : plan.angles.slice(0, 1))}>
-            {plan.angles.length === 1 ? <><Plus />Associer un second axe</> : <><Trash2 />Retirer le second axe</>}
+            {plan.angles.length === 1 ? <><Plus />Associer un second {guide.axisLabel.toLowerCase()}</> : <><Trash2 />Retirer le second {guide.axisLabel.toLowerCase()}</>}
           </button>
           <label>Tâche finale<textarea required rows={3} maxLength={1000} value={plan.finalTask} onChange={e => field('finalTask', e.target.value)} /></label>
           <label>Lexique<input required maxLength={600} value={plan.vocabulary} onChange={e => field('vocabulary', e.target.value)} /></label>
@@ -116,10 +117,11 @@ export function PlanView({ course, report, edit, build, regenerate, supports }: 
           <button className="secondary" onClick={edit}><FilePenLine />Modifier le plan</button>
         </div>
       </div>
+      {course.needsAlignment && <p className="notice" role="status">Le programme a changé. Vérifiez et enregistrez le plan pour {guide.grade} · {guide.year}, ou demandez un nouveau plan.</p>}
       <section className="question-card">
         <div className="eyebrow">Problématique</div>
         <h3>{plan.question}</h3>
-        {plan.angles.map(({ axis, focus }) => <p key={axis}><b>Axe {axis} · {guide.axes[axis - 1].title}</b><br />{focus}</p>)}
+        {plan.angles.map(({ axis, focus }) => <p key={axis}><b>{guide.axisLabel} {axis} · {guide.axes[axis - 1]?.title ?? 'À remplacer'}</b><br />{focus}</p>)}
         <p><b>Tâche finale</b><br />{plan.finalTask}</p>
       </section>
       <details className="fold">
@@ -130,7 +132,7 @@ export function PlanView({ course, report, edit, build, regenerate, supports }: 
       <details className="fold">
         <summary><BookCheck />Programme et points à vérifier<ChevronDown /></summary>
         <p>{guide.annualRule} {guide.sequenceRule}</p>
-        {report?.programme && <p>{report.programme.prepared.length} axe(s) déjà préparé(s) pour cette classe.</p>}
+        {report?.programme && <p>{report.programme.prepared.length} {guide.axisLabel.toLowerCase()}(s) déjà préparé(s) pour cette classe.</p>}
         {report?.points.map(s => <p key={s}>{s}</p>)}
         <OfficialLinks profile={course.profile} />
       </details>
@@ -158,7 +160,7 @@ export function PlanView({ course, report, edit, build, regenerate, supports }: 
         {course.profile.count !== plan.lessons.length
           ? <span className="form-error">Nombre de séances à ajuster dans le plan.</span>
           : <span className="subtle">Version {course.revision} · Plan enregistré</span>}
-        <button className="primary" disabled={course.profile.count !== plan.lessons.length} onClick={build}>Construire le cours<ArrowRight /></button>
+        <button className="primary" disabled={course.needsAlignment || course.profile.count !== plan.lessons.length} onClick={build}>Construire le cours<ArrowRight /></button>
       </footer>
     </div>
   )

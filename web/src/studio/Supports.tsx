@@ -103,7 +103,7 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '' }:
       setNotice('')
       studio('search_supports', {
         query: query.trim() || undefined, kind: kind as Support['kind'] || undefined,
-        grade: profile.grade, axis: Number(axis) || undefined, web: !!web
+        grade: profile.grade, year: profile.year, axis: Number(axis) || undefined, web: !!web
       }, controller.signal).then(data => {
         if (controller.signal.aborted) return
         setResults(data.results)
@@ -118,7 +118,7 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '' }:
       controller.abort()
       clearTimeout(timer)
     }
-  }, [query, profile.grade, kind, axis, web])
+  }, [query, profile.grade, profile.year, kind, axis, web])
 
   return (
     <Modal title={adding ? 'Ajouter un support' : 'Supports pédagogiques'} close={close} wide>
@@ -143,8 +143,8 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '' }:
             </form>
             <div className="filters">
               <Picker label="Format de support" value={kind} options={[['', 'Tous les formats'], ...formats]} onChange={k => { setKind(k); setWeb('') }} />
-              <Picker label={`Axe · ${guide.grade}`} value={axis} onChange={a => { setAxis(a); setWeb('') }}
-                options={[['', 'Tous les axes'], ...guide.axes.map(a => [String(a.number), `Axe ${a.number} · ${a.title}`] as [string, string])]} />
+              <Picker label={`${guide.axisLabel} · ${guide.grade}`} value={axis} onChange={a => { setAxis(a); setWeb('') }}
+                options={[['', `Tous les ${guide.axisLabel.toLowerCase()}s`], ...guide.axes.map(a => [String(a.number), `${guide.axisLabel} ${a.number} · ${a.title}`] as [string, string])]} />
             </div>
             <p className="subtle">{web ? 'Résultats locaux et pistes web non vérifiées. Consultez les originaux avant de les retenir.' : 'Sélection anglophone · Niveaux indicatifs après étayage. Les filtres par axe correspondent à votre classe.'}</p>
             {notice && <p className="notice">{notice}</p>}

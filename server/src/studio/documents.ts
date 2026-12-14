@@ -25,15 +25,15 @@ export function documents(course: Course, plan: Plan, details: LessonDetails): D
   const study = Math.round(minutes * 0.38)
   const exit = Math.round(minutes * 0.1)
   const practice = minutes - warm - study - exit
-  const label = `${guide.grade} ${profile.language} ${line(profile.group)} · ${guide.year} · Cible annuelle ${guide.target}`
-  const axes = plan.angles.map(({ axis, focus }) => `- Axe ${axis} · ${guide.axes[axis - 1].title} : ${line(focus)}`)
+  const label = `${guide.grade} ${profile.language} ${line(profile.group)} · ${guide.year} · ${guide.targetLabel} ${guide.target}`
+  const axes = plan.angles.map(({ axis, focus }) => `- ${guide.axisLabel} ${axis} · ${guide.axes[axis - 1].title} : ${line(focus)}`)
   const project = line(plan.finalTask)
   const question = line(plan.question)
   const teacher = [
     `# ${line(title)}`, `${label} · ${count} × ${minutes} min`,
     `## ${question}`, ...axes, `**Tâche finale** · ${project}`,
     '## Objectifs linguistiques', `- Lexique : ${line(plan.vocabulary)}`, `- Grammaire : ${line(plan.grammar)}`,
-    `- Phonologie : ${line(plan.pronunciation)}`, `## Repères de fin d’année · ${guide.target}`,
+    `- Phonologie : ${line(plan.pronunciation)}`, `## Repères par activité · ${guide.target}`, guide.targetNote,
     `- Réception : ${guide.outcomes.reception}`, `- Production : ${guide.outcomes.production}`,
     `- Médiation et interaction : ${guide.outcomes.interaction}`, '## Corpus à préparer',
     ...supports.map(s => `- ${credit(s)} · ${line(s.note)}${s.rights ? ` ${line(s.rights)}` : ''}`),

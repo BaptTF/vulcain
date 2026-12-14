@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { searxngSearch, tavilySearch } from '../../../pi-ext/dist/providers.js'
 import { loadConfig } from '../config.js'
 import { annotate, dimension, elapsed } from '../logging.js'
-import { supportSchema, type Input, type Search, type Support } from './contract.js'
-import { gradeLevel } from './curriculum.js'
-import { fold, topics, topicFor } from './topics.js'
+import { supportSchema, type Input, type Profile, type Search, type Support } from './contract.js'
+import { defaultProfile, programmeKey } from './curriculum.js'
+import { fold, topicsFor, topicFor } from './topics.js'
 
 function source(id: string, title: string, publisher: string, kind: Support['kind'], level: string, url: string, note: string,
   studentPrompt: string, teacherKey: string, extra: Pick<Support, 'date' | 'rights' | 'excerpt'> = {}): Support {
@@ -169,27 +169,86 @@ const catalogue = [
     'Lire « Opportunities and challenges for the education sector ». Comparer les précautions concernant les élèves et les bénéfices envisagés pour les enseignants.',
     'Find one benefit and one risk. Which words signal uncertainty? Explain to a school council why a recommendation for teachers might not apply to pupils.',
     'L’institution évoque un gain de temps pour les enseignants, mais souligne les limites des preuves sur l’apprentissage et les risques d’erreurs. Could et potential signalent une possibilité, pas un résultat garanti.',
-    { date: 'Mise à jour du 12 août 2025' })
+    { date: 'Mise à jour du 12 août 2025' }),
+  source('welsh-flag', 'National symbols of Wales', 'Wales.com · Welsh Government', 'Image', 'A1',
+    'https://www.wales.com/about/welcome-wales/national-symbols-wales',
+    'Montrer uniquement le drapeau dans la rubrique « Y Ddraig Goch ». Distribuer trois cartes de couleur et faire répéter les mots avant le repérage.',
+    'Point to the dragon. What colour is it? Find two more colours on the flag.',
+    'Le dragon est rouge sur fond blanc et vert. Faire associer red au dragon, white au haut et green au bas du drapeau.',
+    { rights: 'Utiliser le lien de la page galloise. Vérifier les crédits des images avant reproduction.' }),
+  source('dinas', 'Why is there a dragon on the Welsh flag?', 'Wales.com · Welsh Government', 'Texte', 'A1+',
+    'https://www.wales.com/about/history-and-heritage/why-there-dragon-welsh-flag',
+    'Dans « The story begins with a battle », isoler les mentions des deux dragons et des couleurs. Lire à voix haute en montrant deux silhouettes. Ne pas distribuer tout le récit.',
+    'Find the word “dragons”. How many dragons are there? Draw them. Use two colours.',
+    'Dans cette version de la légende, deux dragons dorment sous Dinas Emrys : un rouge et un blanc. Le rouge gagne. Distinguer le récit du drapeau actuel.'),
+  source('trinity', 'The secondary school day', 'Trinity Secondary · Lewisham, London', 'Document', 'A1',
+    'https://www.trinity.lewisham.sch.uk/secondary/secondary-day-uniform-and-equipment',
+    'Afficher la grille « The Secondary school day ». Modéliser une heure avec une horloge en papier. Masquer les paragraphes sur la tenue.',
+    'Point to Break and Lunch. What time is lunch? Show it on a clock.',
+    'Début à 8 h 45, pause à 10 h 55, déjeuner de 12 h 50 à 13 h 35, fin à 15 h 15. Accepter twelve fifty ou ten to one.',
+    { rights: 'Horaires évolutifs : vérifier le tableau de l’établissement avant la séance.' }),
+  source('addey', 'Timings of the Day', 'Addey & Stanhope School · Lewisham, London', 'Document', 'A1+',
+    'https://www.as.lewisham.sch.uk/parents-carers/timings-of-the-day',
+    'Projeter les deux lignes « End of the Day ». Faire associer les jours à deux cadrans ; comparer ces écoles sans généraliser au pays.',
+    'Find Monday and Wednesday. Look at “End of the Day”. What time do pupils finish on each day?',
+    'Dans cet établissement, la journée finit à 15 h le lundi et à 14 h 10 le mercredi. Ne pas confondre l’ouverture du portail et le début des cours.',
+    { rights: 'Vérifier les horaires sur le site de l’établissement avant utilisation.' }),
+  source('bear', 'Bears in Yosemite', 'National Park Service · Yosemite', 'Image', 'A1',
+    'https://www.nps.gov/yose/learn/nature/bears.htm',
+    'Montrer la photo puis les deux lignes « Color » et « Diet » de la fiche. Associer des étiquettes à des images de fruits et de végétaux.',
+    'Look at the bear. Find two colours under “Color”. Draw one food under “Diet”.',
+    'Black bear désigne une espèce. Le pelage peut notamment être brun ou blond. Accepter les herbes, les baies ou les glands ; ne pas en déduire qu’on peut nourrir les ours.'),
+  source('watson', 'Mrs. George Watson', 'John Singleton Copley · Smithsonian American Art Museum', 'Image', 'A1+',
+    'https://americanart.si.edu/artwork/mrs-george-watson-32432',
+    'Masquer la notice du musée. Montrer d’abord un détail du tableau, puis l’ensemble. Situer le portrait dans l’Amérique coloniale.',
+    'Find a flower and a vase. Point to the dress. Name two colours.',
+    'Le portrait d’Elizabeth Watson associe robe, vase et tulipe. Vérifier les couleurs sur la reproduction ; distinguer les objets visibles des hypothèses sur la personne.',
+    { date: '1765', rights: 'Consulter les conditions de réutilisation de la notice Smithsonian, objet 1991.189.' }),
+  source('liffey', 'Ha’penny Bridge', 'Visit Dublin · Fáilte Ireland', 'Texte', 'A2',
+    'https://www.visitdublin.com/ha-penny-bridge',
+    'Lire uniquement le premier paragraphe. Donner un plan de Dublin et illustrer toll avec une pièce de monnaie.',
+    'Find the river and the year. What did people pay to cross the bridge? Match the price to its name.',
+    'Le pont piéton, construit en 1816 sur la Liffey, s’appelait Wellington Bridge. Son surnom renvoie au péage d’un demi-penny.'),
+  source('gaa', 'Hurling and Gaelic football', 'Gaelic Athletic Association · Ireland', 'Texte', 'A2+',
+    'https://www.gaa.ie/the-gaa/games',
+    'Isoler les lignes sur les effectifs et les points dans « Games ». Dessiner les poteaux et mimer over et under. Ne pas donner tout l’article.',
+    'Find the number of players on one team. Draw the goal. Show where to score one point and three points.',
+    'Les deux sports ont des équipes de quinze. Un tir au-dessus de la barre entre les poteaux vaut un point, un but en dessous en vaut trois. Le hurling se joue avec une crosse et une balle.'),
+  source('anders', 'Apollo 8 Astronaut Bill Anders Captures Earthrise', 'NASA · Bill Anders', 'Image', 'A1+',
+    'https://www.nasa.gov/image-article/apollo-8-astronaut-bill-anders-captures-earthrise/',
+    'Cacher la légende, révéler le sol lunaire puis la Terre. Afficher ensuite la date et le nom du photographe.',
+    'Point to Earth and the Moon. Say two colours. Draw the view and label it.',
+    'Le sol gris au premier plan est celui de la Lune ; la Terre bleue et blanche apparaît au-dessus de l’horizon. Photographie de Bill Anders depuis Apollo 8.',
+    { date: '24 décembre 1968', rights: 'Crédit image : NASA. Vérifier les consignes de diffusion de la NASA.' }),
+  source('kids-work', 'Kids at Work: Congress and Child Labor', 'US National Archives', 'Document', 'A2+',
+    'https://www.archives.gov/legislative/resources/education/kids-at-work',
+    'Utiliser les deux premières notices de l’activité 1 et leurs photographies. Gloser newsboy et messenger. Séparer informations des légendes et interprétation.',
+    'Compare the newsboys and the messenger. What do they do? Find the messenger’s age and finishing time. When could he study?',
+    'Les premiers vendent des journaux près du Capitole. Le jeune messager de quinze ans travaille jusqu’à 20 h. Sa scolarité n’est pas documentée ici : accepter une hypothèse signalée comme telle.',
+    { date: 'Avril 1912', rights: 'Voir les notices de chaque photographie dans le catalogue des National Archives.' })
 ]
 
-export function topicSupports(text: string) {
-  const ids = topicFor(text)?.sources ?? []
+export function topicSupports(text: string, profile: Profile) {
+  const ids = topicFor(text, profile)?.sources ?? []
   return ids.flatMap(id => catalogue.filter(s => s.id === id))
 }
 
-export async function searchSupports({ query, grade, axis, kind, web }: Input<'search_supports'>, signal?: AbortSignal): Promise<Search> {
+export async function searchSupports({ query, grade, year, axis, kind, web }: Input<'search_supports'>, signal?: AbortSignal): Promise<Search> {
   const terms = fold(query ?? '').split(' ').filter(t => t.length > 1 && !['the', 'of', 'les', 'des', 'le', 'la', 'du', 'de', 'en', 'un', 'une', 'sur'].includes(t))
-  const related = topicFor(query ?? '')
-  const matching = topics.filter(t => !axis || (grade ? t.axes[gradeLevel(grade)] === axis : Object.values(t.axes).includes(axis)))
+  const selection = grade ? { grade, year: year ?? defaultProfile().year } : undefined
+  const key = selection && programmeKey(selection.grade, selection.year)
+  const related = topicFor(query ?? '', selection)
+  const matching = topicsFor(selection).filter(t => !axis || (key ? t.axes[key] === axis : Object.values(t.axes).includes(axis)))
+  const preferred = new Set(matching.flatMap(t => t.sources))
   const results = catalogue
-    .filter(s => (!kind || kind === s.kind) && matching.some(t => t.sources.includes(s.id)))
+    .filter(s => (!kind || kind === s.kind) && (!axis || preferred.has(s.id)))
     .map(s => {
       const text = fold(`${s.title} ${s.publisher} ${s.level ?? ''} ${s.note} ${s.date ?? ''} ${s.studentPrompt}`)
       const score = terms.filter(t => text.includes(t)).length + (related?.sources.includes(s.id) ? terms.length + 1 : 0)
       return { s, score }
     })
     .filter(row => !terms.length || row.score)
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.score - a.score || Number(preferred.has(b.s.id)) - Number(preferred.has(a.s.id)))
     .map(row => row.s)
   if (!web || !query) return { results }
 

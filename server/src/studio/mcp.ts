@@ -11,8 +11,8 @@ import { StudioError } from './store.js'
 
 const descriptions: Record<Action, string> = {
   list_workspaces: 'Lister les espaces pédagogiques disponibles, sans chemins ni configuration.',
-  get_curriculum: 'Lire les axes, objets indicatifs, cibles CECRL, règles annuelles et sources BO. Avec workspace : compter les axes préparés pour ce groupe et cette année.',
-  search_supports: 'Trouver des documents anglophones et des pistes d’exploitation. Niveau indicatif. Recherche locale par défaut, web sur demande explicite.',
+  get_curriculum: 'Anglais, de la sixième à la terminale. Préciser profile.grade, language et year (rentrée). Lire les axes ou thèmes du cycle 4, repères CECRL, règles et sources BO. Avec workspace : progression du groupe.',
+  search_supports: 'Trouver des documents anglophones et des pistes d’exploitation. Pour filtrer par axe ou thème, reprendre grade, year et le numéro axis du programme. Recherche locale par défaut, web sur demande explicite.',
   list_courses: 'Lister les séquences actives et archivées, leurs étapes et révisions.',
   get_course: 'Lire une séquence, le dialogue, le corpus, le plan et les fiches Markdown lorsqu’elles existent.',
   check_course: 'Examiner la progression de la classe et les points à vérifier. Ne certifie ni la conformité ni les droits de diffusion.',
@@ -20,7 +20,7 @@ const descriptions: Record<Action, string> = {
   update_course: 'Modifier le titre, le profil, le corpus complet ou l’archivage. Maintenir les identifiants des supports encore utilisés.',
   discuss_course: 'Dialoguer avec Vulcain sur la séquence sans modifier le plan ni les documents. Mode model : transmet le contexte au modèle configuré.',
   plan_course: 'Proposer un plan ou le régénérer selon la discussion et la consigne, sans toucher aux documents. Mode model : transmet le contexte au modèle configuré.',
-  save_plan: 'Soumettre son propre plan ou modifier le plan complet sans modèle externe. Un à deux axes distincts, supportId vide ou du corpus, de 1 à 10 séances.',
+  save_plan: 'Soumettre ou modifier le plan complet. Choisir un ou deux numéros distincts parmi get_curriculum.axes, supportId vide ou du corpus, de 1 à 10 séances. Revoir le plan si needsAlignment.',
   build_course: 'Après validation explicite du plan par le professeur uniquement, construire ou remplacer les trois fiches. Mode model : transmet le contexte au modèle configuré.',
   edit_document: 'Remplacer une seule fiche Markdown déjà construite après accord sur la révision courante.',
   export_documents: 'Avec accord, créer trois copies dans un nouveau dossier du workspace : Markdown par défaut ou Word (format: "docx"). Ne remplace jamais un fichier. Renvoie les chemins relatifs.'
@@ -69,7 +69,7 @@ export function createMcp(service: StudioService) {
   const server = new McpServer({ name: 'vulcain', version: '1.0.0' }, {
     instructions: 'Utiliser list_workspaces, get_curriculum et search_supports. Créer puis affiner un plan, le présenter au professeur avant build_course. Relire get_course après un conflit de révision. Ne jamais inclure de données nominatives d’élèves.'
   })
-  server.registerResource('anglais', 'vulcain://programme/anglais', { title: 'Anglais au lycée · BO 2025', mimeType: 'application/json' }, uri => ({
+  server.registerResource('anglais', 'vulcain://programme/anglais', { title: 'Anglais au collège et au lycée · année en cours', mimeType: 'application/json' }, uri => ({
     contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(grades.map(grade => curriculum({ ...defaultProfile(), grade }))) }]
   }))
   for (const action of Object.keys(inputs) as Action[]) {

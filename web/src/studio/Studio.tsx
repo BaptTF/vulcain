@@ -13,7 +13,7 @@ import { PlanEditor, PlanView, Review } from './Plan'
 import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
 import { SourceLink, Supports } from './Supports'
 import {
-  curriculum, defaultProfile, detectProfile, errorMessage, gradeLevel, gradeName, ref, sessionCount, studio, topics,
+  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, ref, sessionCount, studio,
   type Course, type Generation, type Profile, type Report, type Summary, type Support
 } from './api'
 import '@fontsource-variable/dm-sans'
@@ -241,9 +241,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     requestAnimationFrame(() => input.current?.focus())
   }
   const openSources = () => modal('sources')
-  const ideas = gradeLevel(profile.grade) === 'terminale'
-    ? [...topics.filter(t => t.grade === 'terminale'), ...topics.slice(0, 4)].map(t => ({ ...t, grade: profile.grade }))
-    : topics
+  const ideas = ideasFor(profile)
   const composer = <Composer value={message} setValue={text => {
     setMessage(text)
     if (!course) setDetected(detectProfile(text, selection.grade))
@@ -309,7 +307,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
               <h1>Que prépare-t-on <em>aujourd’hui&nbsp;?</em></h1>
               <p className="intro">De la première idée à la séquence d’anglais prête pour la classe.</p>
               {composer}
-              <Inspiration items={ideas.slice(otherIdeas ? 3 : 0, otherIdeas ? 6 : 3)} shuffle={() => setOtherIdeas(!otherIdeas)}
+              <Inspiration year={profile.year} items={ideas.slice(otherIdeas ? 3 : 0, otherIdeas ? 6 : 3)} shuffle={() => setOtherIdeas(!otherIdeas)}
                 onPick={topic => launch({ ...withGrade(profile, topic.grade), count: topic.count }, `${topic.title} — ${topic.focus}. ${topic.question}`)} />
             </div>
           </div>}
