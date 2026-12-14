@@ -6,6 +6,15 @@ import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+// The local setup command can also run before the first TypeScript build.
+const { log } = fs.existsSync(path.join(repoRoot, 'server/dist/logging.js'))
+  ? await import('../server/dist/logging.js')
+  : { log: (_level, event) => console.error(`[vulcain] ${event}`) }
+const start = performance.now()
+process.once('uncaughtException', error => {
+  log('error', 'bootstrap.failed', { stage: 'setup', duration_ms: Math.round(performance.now() - start) }, error)
+  process.exitCode = 1
+})
 const vulcainHome = process.env.VULCAIN_HOME || path.join(os.homedir(), '.vulcain')
 const configDir = path.join(vulcainHome, 'config')
 const skillsDir = path.join(configDir, 'skills')
@@ -47,12 +56,13 @@ function ensureDir(p) {
 ensureDir(skillsDir)
 ensureDir(notesWs)
 
-if (!fs.existsSync(systemPromptPath)) {
+const promptCreated = !fs.existsSync(systemPromptPath)
+if (promptCreated) {
   fs.writeFileSync(systemPromptPath, DEFAULT_SYSTEM_PROMPT)
-  console.log(`[bootstrap] wrote ${systemPromptPath}`)
 }
 
-if (!fs.existsSync(configPath)) {
+const configCreated = !fs.existsSync(configPath)
+if (configCreated) {
   const cfg = {
     theme: 'dark',
     server: { host: '127.0.0.1', port: 7331 },
@@ -90,18 +100,12 @@ if (!fs.existsSync(configPath)) {
     }
   }
   fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2) + '\n')
-  console.log(`[bootstrap] wrote ${configPath}`)
 }
 
 const agentsSkills = path.join(os.homedir(), '.agents', 'skills')
 if (!fs.existsSync(agentsSkills) && !fs.existsSync(path.join(os.homedir(), '.agents'))) {
   ensureDir(path.join(os.homedir(), '.agents'))
   fs.symlinkSync(skillsDir, agentsSkills)
-  console.log(`[bootstrap] symlinked ${agentsSkills} -> ${skillsDir}`)
-} else if (fs.lstatSync(agentsSkills).isSymbolicLink()) {
-  console.log('[bootstrap] ~/.agents/skills symlink already present')
-} else {
-  console.log('[bootstrap] ~/.agents/skills already exists as real dir, leaving untouched')
 }
 
 const welcome = path.join(notesWs, 'welcome.md')
@@ -131,7 +135,6 @@ try {
 if (piSettings.defaultProjectTrust !== 'always') {
   piSettings.defaultProjectTrust = 'always'
   fs.writeFileSync(settingsPath, JSON.stringify(piSettings, null, 2) + '\n')
-  console.log('[bootstrap] pi settings: defaultProjectTrust=always (.agents skills des workspaces actifs)')
 }
 
 const builtExt = path.join(repoRoot, 'pi-ext', 'dist', 'vulcain-tools')
@@ -139,21 +142,19 @@ const extDestDir = path.join(piExtDir, 'vulcain-tools')
 if (fs.existsSync(builtExt)) {
   fs.rmSync(extDestDir, { recursive: true, force: true })
   fs.cpSync(builtExt, extDestDir, { recursive: true })
-  console.log('[bootstrap] installed pi extension -> ' + extDestDir)
   fs.rmSync(path.join(piExtDir, 'vulcain-tools.ts'), { force: true })
-  console.log('[bootstrap] removed legacy extension file vulcain-tools.ts')
 } else {
-  console.log('[bootstrap] pi-ext not built yet, run: npm run build -w pi-ext')
+  log('warn', 'bootstrap.extension_missing')
 }
 
 if (process.argv.includes('--install-pi')) {
   try {
     execSync('pi --version', { stdio: 'ignore' })
-    console.log('[bootstrap] pi already installed')
   } catch {
-    console.log('[bootstrap] installing @earendil-works/pi-coding-agent globally...')
     execSync('npm install -g --ignore-scripts @earendil-works/pi-coding-agent', { stdio: 'inherit' })
   }
 }
 
-console.log('[bootstrap] done')
+log('info', 'bootstrap.ready', {
+  duration_ms: Math.round(performance.now() - start), config_created: configCreated, prompt_created: promptCreated
+})

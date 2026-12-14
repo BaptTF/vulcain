@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Check, Clipboard, Download, FileDown, FilePenLine, FolderPlus, LoaderCircle } from 'lucide-react'
-import MarkdownIt from 'markdown-it'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import { Archive, Check, ChevronDown, Clipboard, Download, FileDown, FilePenLine, FileText, FolderPlus, LoaderCircle } from 'lucide-react'
 import DOMPurify from 'dompurify'
-import { docKinds, docName, errorMessage, ref, studio, type Copies, type Course, type DocKind } from './api'
+import { sheetLabel, sheetMarkdown as md } from '../../../server/src/studio/documents'
+import { docKinds, docName, errorMessage, ref, studio, type Copies, type Course, type DocKind, type Input } from './api'
 import { Modal } from './Controls'
+import { download, downloadWord } from '../download'
 import { storageKey } from '../identity'
 
-const md = new MarkdownIt({ html: false, breaks: true }).disable('image')
 md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
   tokens[i].attrSet('target', '_blank')
   tokens[i].attrSet('rel', 'noreferrer')
@@ -26,11 +27,24 @@ function typst(text: string, kind: DocKind) {
     '#set par(leading: 0.7em, spacing: 0.85em)',
     '#show heading: set text(fill: rgb("174f45"))',
     '#show link: it => text(fill: rgb("175c54"), underline(it))',
-    `#text(size: 9pt, fill: rgb("566761"), ${quote(kind === 'student' ? 'ENGLISH    /    WORKSHEET' : `ANGLAIS    /    ${docName[kind].toUpperCase()}`)})`,
+    `#text(size: 9pt, fill: rgb("566761"), ${quote(sheetLabel(kind))})`,
     '#line(length: 100%, stroke: 0.5pt + rgb("a7bcb1"))'
   ]
   let prefix = ''
+  let table: string[][] | undefined
   for (const token of md.parse(text, {})) {
+    if (token.type === 'table_open') table = []
+    if (token.type === 'tr_open') table?.push([])
+    if (token.type === 'table_close' && table) {
+      const [headers, ...rows] = table
+      const columns = kind === 'assessment' && headers.length === 2 ? '(1fr, 28mm)' : headers.length
+      lines.push(`#table(columns: ${columns}, inset: 6pt, stroke: 0.5pt + rgb("bdcec4"),
+        fill: (_, row) => if row == 0 { rgb("e1eee7") },
+        table.header(${headers.map(cell => `[#strong[${cell}]]`).join(', ')}),
+        ${rows.flat().map(cell => `[${cell}]`).join(', ')}
+      )`)
+      table = undefined
+    }
     if (token.type === 'heading_open') prefix = '='.repeat(Number(token.tag.slice(1))) + ' '
     if (token.type === 'list_item_open') prefix = '- '
     if (token.type === 'hr') lines.push('#line(length: 100%)')
@@ -50,18 +64,11 @@ function typst(text: string, kind: DocKind) {
       if (child.type === 'strong_close' || child.type === 'em_close') return ']'
       return child.content ? `#text(${quote(child.content)})` : ''
     }).join('')
-    lines.push(prefix + body)
+    if (table) table.at(-1)?.push(body)
+    else lines.push(prefix + body)
     prefix = ''
   }
   return lines.join('\n\n')
-}
-
-function download(name: string, data: Blob) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(data)
-  a.download = name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
 
 export function DocumentsView({ workspace, course, save }: {
@@ -69,24 +76,32 @@ export function DocumentsView({ workspace, course, save }: {
 }) {
   const [kind, setKind] = useState<DocKind>('teacher')
   const [draft, setDraft] = useState<{ text: string; revision: number }>()
-  const [exporting, setExporting] = useState(false)
+  const [format, setFormat] = useState<Input<'export_documents'>['format']>()
   const [copies, setCopies] = useState<Copies>()
-  const [loading, setLoading] = useState(false)
+  const [pending, setPending] = useState<'PDF' | 'Word' | 'notes' | 'edit'>()
+  const loading = !!pending
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const text = course.documents![kind]
-  const basename = `${course.title.replace(/[^\p{Letter}\p{Number} -]/gu, '').slice(0, 80)} - ${docName[kind]}`
-  const exportPdf = async () => {
-    setLoading(true)
+  const title = course.title.replace(/[^\p{Letter}\p{Number} -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Anglais'
+  const basename = `${title} - ${docName[kind]}`
+  const exportFile = async (type: 'PDF' | 'Word' | 'zip' | 'Markdown') => {
+    const label = type === 'zip' ? 'Word' : type
+    if (label !== 'Markdown') setPending(label)
     setError('')
     try {
-      const { typstPdfBytes } = await import('../typst')
-      const data = await typstPdfBytes(typst(text, kind))
-      download(`${basename}.pdf`, new Blob([new Uint8Array(data)], { type: 'application/pdf' }))
+      if (type === 'Word') await downloadWord(basename, text, kind)
+      else if (type === 'zip') await downloadWord(`${title} - Fiches Word`, course.documents!)
+      else if (type === 'Markdown') await download(`${basename}.md`, 'markdown', kind, () => new Blob([text], { type: 'text/markdown' }))
+      else await download(`${basename}.pdf`, 'pdf', kind, async () => {
+        const { typstPdfBytes } = await import('../typst')
+        const data = await typstPdfBytes(typst(text, kind))
+        return new Blob([new Uint8Array(data)], { type: 'application/pdf' })
+      })
     } catch (e) {
-      setError(`Échec de l’export PDF. ${errorMessage(e)}`)
+      setError(`Échec de l’export ${label}. ${errorMessage(e)}`)
     } finally {
-      setLoading(false)
+      setPending(undefined)
     }
   }
   const copy = async () => {
@@ -99,15 +114,15 @@ export function DocumentsView({ workspace, course, save }: {
     }
   }
   const exportToNotes = async () => {
-    setLoading(true)
+    setPending('notes')
     setError('')
-    setExporting(false)
+    setFormat(undefined)
     try {
-      setCopies(await studio('export_documents', { ...ref(workspace, course), confirmed: true }))
+      setCopies(await studio('export_documents', { ...ref(workspace, course), confirmed: true, format }))
     } catch (e) {
       setError(errorMessage(e))
     } finally {
-      setLoading(false)
+      setPending(undefined)
     }
   }
   return (
@@ -115,13 +130,37 @@ export function DocumentsView({ workspace, course, save }: {
       {course.outdated && <p className="notice">Ces fiches correspondent à une ancienne version. Validez le plan mis à jour pour les reconstruire.</p>}
       <div className="document-nav">
         <div className="segments">{docKinds.map(key => <button key={key} aria-pressed={key === kind} onClick={() => { setKind(key); setError('') }}>{docName[key]}</button>)}</div>
-        <div className="buttons">
-          <button className="icon-button" aria-label="Modifier la fiche" title="Modifier la fiche" onClick={() => { setError(''); setDraft({ text, revision: course.revision }) }}><FilePenLine /></button>
-          <button className="icon-button" aria-label="Copier" title="Copier le texte Markdown" onClick={copy}>{copied ? <Check /> : <Clipboard />}</button>
-          <button className="icon-button" aria-label="Télécharger en Markdown" title="Télécharger en Markdown" onClick={() => download(`${basename}.md`, new Blob([text], { type: 'text/markdown' }))}><Download /></button>
-          <button className="icon-button" disabled={loading || course.outdated} aria-label="Copier dans les notes" title="Copier les trois fiches dans les notes" onClick={() => setExporting(true)}><FolderPlus /></button>
-          <button className="primary" disabled={loading} onClick={exportPdf} aria-label="Exporter en PDF">
-            {loading ? <LoaderCircle className="spin" /> : <FileDown />}PDF
+        <div className="buttons document-actions">
+          <div className="document-tools">
+            <button className="icon-button" disabled={loading} aria-label="Modifier la fiche" title="Modifier la fiche" onClick={() => { setError(''); setDraft({ text, revision: course.revision }) }}><FilePenLine /></button>
+            <button className="icon-button" aria-label="Copier" title="Copier le texte Markdown" onClick={copy}>{copied ? <Check /> : <Clipboard />}</button>
+            <button className="icon-button" aria-label="Télécharger en Markdown" title="Télécharger en Markdown" disabled={loading} onClick={() => exportFile('Markdown')}><Download /></button>
+            <button className="icon-button" disabled={loading || course.outdated} aria-label="Copier dans les notes" title="Copier les trois fiches dans les notes" onClick={() => setFormat('markdown')}>
+              {pending === 'notes' ? <LoaderCircle className="spin" /> : <FolderPlus />}
+            </button>
+          </div>
+          <div className="word-actions">
+            <button className="secondary" disabled={loading} onClick={() => exportFile('Word')} aria-label="Exporter en Word (.docx)" title={`Télécharger : ${docName[kind]} (.docx)`}>
+              {pending === 'Word' ? <LoaderCircle className="spin" /> : <FileText />}Word
+            </button>
+            <Menu.Root>
+              <Menu.Trigger asChild>
+                <button className="secondary" disabled={loading} aria-label="Options d’export Word" title="Télécharger les trois fiches Word"><ChevronDown /></button>
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Content className="word-menu" align="end" sideOffset={6} collisionPadding={12}>
+                  <Menu.Item onSelect={() => void exportFile('Word')}>
+                    <FileText /><span>{docName[kind]}<small>Word modifiable · .docx</small></span>
+                  </Menu.Item>
+                  <Menu.Item onSelect={() => void exportFile('zip')}>
+                    <Archive /><span>Les trois fiches Word<small>Archive ZIP avec le corrigé professeur</small></span>
+                  </Menu.Item>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu.Root>
+          </div>
+          <button className="primary" disabled={loading} onClick={() => exportFile('PDF')} aria-label="Exporter en PDF">
+            {pending === 'PDF' ? <LoaderCircle className="spin" /> : <FileDown />}PDF
           </button>
         </div>
       </div>
@@ -131,11 +170,18 @@ export function DocumentsView({ workspace, course, save }: {
           sessionStorage.setItem(storageKey(`openCopy.${workspace}`), copies.files[kind])
         }}>Ouvrir dans les notes</a></p>}
       {error && !draft && <p role="alert" className="form-error">{error}</p>}
-      <article className="document-body" lang={kind === 'student' ? 'en' : 'fr'}><Markdown text={text} /></article>
-      {exporting && <Modal title="Copier dans les notes" close={() => setExporting(false)}>
-        <div className="sheet-content"><p>Les trois fiches seront copiées en Markdown dans un nouveau dossier de l’espace « {workspace} ». Ces copies sont indépendantes : les modifications dans les notes ne changeront pas votre séquence.</p></div>
+      <article className="document-body" data-kind={kind} lang={kind === 'student' ? 'en' : 'fr'}><Markdown text={text} /></article>
+      {format && <Modal title="Copier dans les notes" close={() => setFormat(undefined)}>
+        <div className="sheet-content">
+          <p>Les trois fiches seront copiées dans un nouveau dossier de l’espace « {workspace} ». Les copies sont indépendantes de la séquence.</p>
+          <div className="segments" role="group" aria-label="Format des copies">
+            <button aria-pressed={format === 'markdown'} onClick={() => setFormat('markdown')}>Markdown</button>
+            <button aria-pressed={format === 'docx'} onClick={() => setFormat('docx')}>Word (.docx)</button>
+          </div>
+          <p className="subtle">{format === 'docx' ? 'À télécharger et modifier dans Word ou LibreOffice.' : 'À modifier directement dans les notes de Vulcain.'}</p>
+        </div>
         <footer className="sheet-actions">
-          <button className="ghost" onClick={() => setExporting(false)}>Annuler</button>
+          <button className="ghost" onClick={() => setFormat(undefined)}>Annuler</button>
           <button className="primary" onClick={exportToNotes}>Créer les copies</button>
         </footer>
       </Modal>}
@@ -147,12 +193,12 @@ export function DocumentsView({ workspace, course, save }: {
         <footer className="sheet-actions">
           <button className="ghost" onClick={() => setDraft(undefined)}>Annuler</button>
           <button className="primary" disabled={!draft.text.trim() || loading} onClick={async () => {
-            setLoading(true)
+            setPending('edit')
             if (await save(kind, draft.text, draft.revision)) {
               setDraft(undefined)
               setError('')
             } else setError('La modification n’a pas pu être enregistrée. Conservez une copie de votre texte avant de rouvrir la fiche.')
-            setLoading(false)
+            setPending(undefined)
           }}>Enregistrer</button>
         </footer>
       </Modal>}

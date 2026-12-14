@@ -4,6 +4,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { workspaceConfig } from './accounts.js'
+import { annotate, dimension, reference } from './logging.js'
+import { docxMime } from './studio/documents.js'
 import {
   allWorkspaces,
   expandHome,
@@ -16,7 +18,7 @@ import {
 
 const BINARY_EXT = new Set([
   'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp', 'avif',
-  'pdf', 'zip', 'gz', 'tar', '7z', 'woff', 'woff2', 'ttf', 'otf',
+  'pdf', 'docx', 'zip', 'gz', 'tar', '7z', 'woff', 'woff2', 'ttf', 'otf',
   'mp3', 'mp4', 'wav', 'ogg', 'mov', 'webm'
 ])
 
@@ -31,16 +33,37 @@ function httpError(statusCode: number, message: string): Error {
 function workspace(req: FastifyRequest, name: string | undefined) {
   const cfg = workspaceConfig(req)
   const ws = findWorkspace(cfg, name ?? '')
-  if (!ws) throw httpError(404, `unknown workspace: ${name}`)
+  if (!ws) {
+    annotate({ reason: 'unknown_workspace' })
+    throw httpError(404, `unknown workspace: ${name}`)
+  }
+  annotate({ workspace_ref: reference(path.resolve(ws.root)) })
   return ws
 }
 
-async function statInWorkspace(ws: ReturnType<typeof workspace>, rel: string) {
+function filePath(ws: ReturnType<typeof workspace>, rel: string) {
   const abs = resolveInWorkspace(ws, rel)
+  const ext = path.extname(abs).slice(1).toLowerCase()
+  annotate({ file_ref: reference(abs), format: ext === 'md' ? 'markdown' : dimension('format', ext) })
+  return abs
+}
+
+function nameConflict(type: 'file' | 'directory') {
+  annotate({ reason: 'name_conflict' })
+  return httpError(409, type === 'file' ? 'Un fichier porte déjà ce nom.' : 'Un dossier porte déjà ce nom.')
+}
+
+async function statInWorkspace(ws: ReturnType<typeof workspace>, rel: string) {
+  const abs = filePath(ws, rel)
   try {
-    return { abs, st: await fsp.stat(abs) }
+    const st = await fsp.stat(abs)
+    annotate({ bytes: st.size })
+    return { abs, st }
   } catch (e: any) {
-    if (e?.code === 'ENOENT') throw httpError(404, 'file not found')
+    if (e?.code === 'ENOENT') {
+      annotate({ reason: 'file_missing' })
+      throw httpError(404, 'file not found')
+    }
     throw e
   }
 }
@@ -58,7 +81,7 @@ function resolveBrowse(rel: string): { root: string; abs: string } {
   const root = browseRoot()
   const abs = path.resolve(root, rel ?? '')
   if (isSandboxed() && !abs.startsWith(root + path.sep) && abs !== root) {
-    throw new Error('path escapes browse root')
+    throw httpError(403, 'path escapes browse root')
   }
   return { root, abs }
 }
@@ -123,7 +146,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.post('/api/meta/theme', async (req) => {
     const { theme } = req.body as { theme?: string }
-    if (theme !== 'dark' && theme !== 'light') throw new Error('invalid theme')
+    if (theme !== 'dark' && theme !== 'light') throw httpError(400, 'invalid theme')
     if (req.account) {
       req.accounts!.theme(req.account.user.id, theme)
       return { ok: true, theme }
@@ -194,7 +217,7 @@ export function registerFsApi(app: FastifyInstance): void {
     if (req.account) throw httpError(403, 'Navigation serveur désactivée.')
     const body = req.body as { path?: string }
     const rawPath = (body.path ?? '').trim()
-    if (!rawPath) throw new Error('chemin requis')
+    if (!rawPath) throw httpError(400, 'chemin requis')
     const { abs } = resolveBrowse(rawPath)
     await fsp.mkdir(abs, { recursive: true })
     return { ok: true }
@@ -212,16 +235,16 @@ export function registerFsApi(app: FastifyInstance): void {
 
     let candidate: string
     if (body.create) {
-      if (!name) throw new Error('nom requis')
+      if (!name) throw httpError(400, 'nom requis')
       candidate = path.resolve(browseRoot(), name)
       if (isSandboxed() && !candidate.startsWith(browseRoot() + path.sep) && candidate !== browseRoot()) {
-        throw new Error('path escapes browse root')
+        throw httpError(403, 'path escapes browse root')
       }
       const cfg = loadConfig()
-      if (cfg.workspaces.some(w => w.name === name)) throw new Error(`workspace déjà existant : ${name}`)
+      if (cfg.workspaces.some(w => w.name === name)) throw httpError(409, `workspace déjà existant : ${name}`)
       const norm = (p: string) => path.resolve(expandHome(p))
       if (cfg.workspaces.some(w => norm(w.path) === candidate)) {
-        throw new Error('un workspace pointe déjà vers ce dossier')
+        throw httpError(409, 'un workspace pointe déjà vers ce dossier')
       }
       await fsp.mkdir(candidate, { recursive: true })
       cfg.workspaces.push({ name, path: tildePath(candidate) })
@@ -230,26 +253,26 @@ export function registerFsApi(app: FastifyInstance): void {
     }
 
     const rawPath = (body.path ?? '').trim()
-    if (!rawPath) throw new Error('chemin requis')
+    if (!rawPath) throw httpError(400, 'chemin requis')
     candidate = expandHome(rawPath)
     if (!path.isAbsolute(candidate)) candidate = path.resolve(browseRoot(), candidate)
     candidate = path.resolve(candidate)
     if (isSandboxed() && !candidate.startsWith(browseRoot() + path.sep) && candidate !== browseRoot()) {
-      throw new Error('path escapes browse root')
+      throw httpError(403, 'path escapes browse root')
     }
     const st = await fsp.stat(candidate).catch(() => null)
-    if (!st?.isDirectory()) throw new Error('dossier introuvable')
+    if (!st?.isDirectory()) throw httpError(404, 'dossier introuvable')
     let wsName = name
     if (!wsName) {
       const base = path.basename(candidate)
-      if (!base || /[\\/:*?"<>|]/.test(base)) throw new Error('impossible de dériver un nom du dossier')
+      if (!base || /[\\/:*?"<>|]/.test(base)) throw httpError(400, 'impossible de dériver un nom du dossier')
       wsName = base
     }
     const cfg = loadConfig()
-    if (cfg.workspaces.some(w => w.name === wsName)) throw new Error(`workspace déjà existant : ${wsName}`)
+    if (cfg.workspaces.some(w => w.name === wsName)) throw httpError(409, `workspace déjà existant : ${wsName}`)
     const norm = (p: string) => path.resolve(expandHome(p))
     if (cfg.workspaces.some(w => norm(w.path) === candidate)) {
-      throw new Error('un workspace pointe déjà vers ce dossier')
+      throw httpError(409, 'un workspace pointe déjà vers ce dossier')
     }
     cfg.workspaces.push({ name: wsName, path: tildePath(candidate) })
     saveConfig(cfg)
@@ -262,7 +285,7 @@ export function registerFsApi(app: FastifyInstance): void {
     const cfg = loadConfig()
     const before = cfg.workspaces.length
     cfg.workspaces = cfg.workspaces.filter(w => w.name !== name)
-    if (cfg.workspaces.length === before) throw new Error(`workspace inconnu : ${name}`)
+    if (cfg.workspaces.length === before) throw httpError(404, `workspace inconnu : ${name}`)
     saveConfig(cfg)
     return { ok: true }
   })
@@ -270,11 +293,12 @@ export function registerFsApi(app: FastifyInstance): void {
   app.put('/api/fs/file', async (req) => {
     const body = req.body as { ws?: string; path?: string; content?: string; contentBase64?: string; create?: boolean }
     const ws = workspace(req, body.ws)
-    const abs = resolveInWorkspace(ws, body.path ?? '')
+    const abs = filePath(ws, body.path ?? '')
     const st = await fsp.stat(abs).catch(() => null)
-    if (st?.isDirectory()) throw new Error(`un dossier porte déjà ce nom : ${body.path}`)
+    if (st?.isDirectory()) throw nameConflict('directory')
     await fsp.mkdir(path.dirname(abs), { recursive: true })
     const content = body.contentBase64 === undefined ? body.content ?? '' : Buffer.from(body.contentBase64, 'base64')
+    annotate({ bytes: Buffer.byteLength(content) })
     try {
       await fsp.writeFile(abs, content, { flag: body.create ? 'wx' : 'w' })
     } catch (error) {
@@ -287,9 +311,9 @@ export function registerFsApi(app: FastifyInstance): void {
   app.post('/api/fs/mkdir', async (req) => {
     const body = req.body as { ws?: string; path?: string }
     const ws = workspace(req, body.ws)
-    const abs = resolveInWorkspace(ws, body.path ?? '')
+    const abs = filePath(ws, body.path ?? '')
     const st = await fsp.stat(abs).catch(() => null)
-    if (st?.isFile()) throw new Error(`un fichier porte déjà ce nom : ${body.path}`)
+    if (st?.isFile()) throw nameConflict('file')
     await fsp.mkdir(abs, { recursive: true })
     return { ok: true }
   })
@@ -297,10 +321,10 @@ export function registerFsApi(app: FastifyInstance): void {
   app.post('/api/fs/touch', async (req) => {
     const body = req.body as { ws?: string; path?: string }
     const ws = workspace(req, body.ws)
-    const abs = resolveInWorkspace(ws, body.path ?? '')
+    const abs = filePath(ws, body.path ?? '')
     await fsp.mkdir(path.dirname(abs), { recursive: true })
     const st = await fsp.stat(abs).catch(() => null)
-    if (st?.isDirectory()) throw new Error(`un dossier porte déjà ce nom : ${body.path}`)
+    if (st?.isDirectory()) throw nameConflict('directory')
     if (!st?.isFile()) await fsp.writeFile(abs, '', 'utf8')
     return { ok: true }
   })
@@ -308,7 +332,7 @@ export function registerFsApi(app: FastifyInstance): void {
   app.post('/api/fs/rename', async (req) => {
     const body = req.body as { ws?: string; from?: string; to?: string }
     const ws = workspace(req, body.ws)
-    const from = resolveInWorkspace(ws, body.from ?? '')
+    const from = filePath(ws, body.from ?? '')
     const to = resolveInWorkspace(ws, body.to ?? '')
     await fsp.mkdir(path.dirname(to), { recursive: true })
     await fsp.rename(from, to)
@@ -318,7 +342,7 @@ export function registerFsApi(app: FastifyInstance): void {
   app.delete('/api/fs/delete', async (req) => {
     const body = req.body as { ws?: string; path?: string }
     const ws = workspace(req, body.ws)
-    await fsp.rm(resolveInWorkspace(ws, body.path ?? ''), { recursive: true })
+    await fsp.rm(filePath(ws, body.path ?? ''), { recursive: true })
     return { ok: true }
   })
 }
@@ -337,6 +361,7 @@ function mimeOf(ext: string): string {
     webp: 'image/webp',
     svg: 'image/svg+xml',
     pdf: 'application/pdf',
+    docx: docxMime,
     woff2: 'font/woff2',
     ttf: 'font/ttf'
   }

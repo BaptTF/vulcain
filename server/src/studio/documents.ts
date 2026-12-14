@@ -1,5 +1,11 @@
+import MarkdownIt from 'markdown-it'
 import type { Course, Documents, LessonDetails, Plan, Support } from './contract.js'
-import { curriculum, skillName } from './curriculum.js'
+import { curriculum, docKinds, docName, skillName, type DocKind } from './curriculum.js'
+
+export const sheetMarkdown = new MarkdownIt({ html: false, breaks: true }).disable('image')
+export const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+export const copyName = (kind: DocKind, ext: 'md' | 'docx') => `${docKinds.indexOf(kind) + 1} - ${docName[kind]}.${ext}`
+export const sheetLabel = (kind: DocKind) => kind === 'student' ? 'ENGLISH    /    WORKSHEET' : `ANGLAIS    /    ${docName[kind].toUpperCase()}`
 
 function line(value: string) {
   return value.replace(/\s+/g, ' ').trim().replace(/([\\`*_{}[\]<>#|!])/g, '\\$1')
@@ -67,8 +73,12 @@ export function documents(course: Course, plan: Plan, details: LessonDetails): D
     `# Évaluation · ${line(title)}`, label, 'Nom : ..............................................     Date : ..................',
     `## ${question}`, project, '## Grille proposée · 20 points',
     'Pour chaque critère : 0 non observable · 1 très partiel · 2 fragile · 3 satisfaisant · 4 solide · 5 maîtrisé avec autonomie.',
-    ...details.criteria.map((item, i) => `**${i + 1}.** ${line(item)}   ….. / 5`),
-    '**Total**   ….. / 20', '## Retour individuel', 'Point fort : ..................................................................................................',
+    [
+      '| Critère | Points |', '| --- | ---: |',
+      ...details.criteria.map((item, i) => `| **${i + 1}.** ${line(item)} | ….. / 5 |`),
+      '| **Total** | **….. / 20** |'
+    ].join('\n'),
+    '## Retour individuel', 'Point fort : ..................................................................................................',
     'Prochaine étape : .......................................................................................',
     'Barème pédagogique modifiable. Cette note ne constitue pas une certification du CECRL.'
   ]

@@ -74,12 +74,12 @@ async function chatStream(payload) {
 const clashDir = `__clash_dir_${Date.now()}`
 await reqJson('POST', '/api/fs/mkdir', { ws: 'Notes', path: clashDir })
 const touchClash = await reqJson('POST', '/api/fs/touch', { ws: 'Notes', path: clashDir })
-check('fs: touch on existing dir gives clear error', touchClash.status === 500 && /dossier porte déjà ce nom/.test(touchClash.body.error ?? ''))
+check('fs: touch on existing dir reports a conflict', touchClash.status === 409 && /dossier porte déjà ce nom/.test(touchClash.body.error ?? ''))
 
 const clashFile = `__clash_file_${Date.now()}`
 await reqJson('PUT', '/api/fs/file', { ws: 'Notes', path: clashFile, content: 'x' })
 const mkdirClash = await reqJson('POST', '/api/fs/mkdir', { ws: 'Notes', path: clashFile })
-check('fs: mkdir on existing file gives clear error', mkdirClash.status === 500 && /fichier porte déjà ce nom/.test(mkdirClash.body.error ?? ''))
+check('fs: mkdir on existing file reports a conflict', mkdirClash.status === 409 && /fichier porte déjà ce nom/.test(mkdirClash.body.error ?? ''))
 
 const missing = await reqJson('GET', `/api/fs/file?ws=Notes&path=__no_such_${Date.now()}.md`)
 check('fs: missing file is 404', missing.status === 404)

@@ -4,10 +4,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import Fastify from 'fastify'
+import { strFromU8, unzipSync } from 'fflate'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { registerStudio } from '../server/dist/studio/http.js'
+import { registerRequestLogs } from '../server/dist/http-logging.js'
+import { createLog, requestId } from '../server/dist/logging.js'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-studio-test-'))
 const token = randomUUID()
@@ -19,7 +22,9 @@ const workspaces = ['Notes', 'Autre'].map(name => ({ name, path: path.join(home,
 for (const ws of workspaces) fs.mkdirSync(ws.path)
 fs.writeFileSync(path.join(home, 'config/config.json'), JSON.stringify({ workspaces, tools: {} }))
 const workspace = 'Notes'
-const web = Fastify({ logger: false })
+const web = Fastify({ logger: false, genReqId: requestId })
+const events = []
+registerRequestLogs(web, createLog({ write: line => events.push(JSON.parse(line)) }, 'debug'))
 const provider = Fastify({ logger: false })
 const stdio = new Client({ name: 'studio-stdio-test', version: '1.0.0' })
 const http = new Client({ name: 'studio-http-test', version: '1.0.0' })
@@ -43,15 +48,25 @@ try {
   assert.equal((await web.inject({ method: 'POST', url: '/mcp', headers: { ...headers, origin: 'https://untrusted.test' }, payload: {} })).statusCode, 403)
   assert.equal((await web.inject({ method: 'GET', url: '/mcp', headers })).statusCode, 405)
   await http.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers } }))
-  await stdio.connect(new StdioClientTransport({
+  const transport = new StdioClientTransport({
     command: process.execPath, args: ['server/dist/studio/stdio.js'],
-    env: { VULCAIN_HOME: home, VULCAIN_CHAT_BACKEND: 'fake', PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR }
-  }))
+    stderr: 'pipe',
+    env: { VULCAIN_HOME: home, VULCAIN_CHAT_BACKEND: 'fake', PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR, VULCAIN_LOG_LEVEL: 'debug' }
+  })
+  let diagnostics = ''
+  transport.stderr.on('data', chunk => { diagnostics += chunk.toString() })
+  await stdio.connect(transport)
   const tools = await http.listTools()
   assert.ok(tools.tools.some(t => t.name === 'build_course' && t.inputSchema.required.includes('confirmed')))
   const bad = await stdio.callTool({ name: 'get_course', arguments: { workspace, id: '../../config' } })
   assert.equal(bad.isError, true)
-  assert.equal((await http.callTool({ name: 'list_courses', arguments: { workspace: '__config__' } })).isError, true)
+  const unknownTool = await http.callTool({ name: 'PRIVATE_UNKNOWN_TOOL', arguments: {} })
+  assert.equal(unknownTool.isError, true)
+  assert.ok(events.some(e => e.event === 'mcp.request' && e.rpc === 'tools/call' && e.reason === 'invalid_action'))
+  const rejected = await http.callTool({ name: 'list_courses', arguments: { workspace: '__config__' } })
+  assert.equal(rejected.isError, true)
+  assert.match(rejected._meta.request_id, /^[a-f0-9]{16}$/)
+  assert.equal(events.filter(e => e.request_id === rejected._meta.request_id && e.level === 'warn').length, 1)
   assert.equal((await api('create_course', { workspace, brief: 'a'.repeat(6001) })).statusCode, 400)
   assert.deepEqual((await call(stdio, 'list_workspaces', {})).workspaces, ['Notes', 'Autre'])
   assert.equal((await api('list_courses', { workspace: '__config__' })).statusCode, 404)
@@ -141,14 +156,48 @@ try {
     assert.equal(path.dirname(path.join(workspaces[0].path, copies.folder)), workspaces[0].path)
     assert.equal(fs.readFileSync(path.join(workspaces[0].path, file), 'utf8'), built.documents[kind])
   }
+  const wordArgs = { ...ref(built), confirmed: true, format: 'docx' }
+  assert.equal((await api('export_documents', { ...wordArgs, confirmed: false })).statusCode, 400)
+  assert.equal((await api('export_documents', { ...wordArgs, format: 'other' })).statusCode, 400)
+  const word = await call(stdio, 'export_documents', wordArgs)
+  const readWord = file => unzipSync(fs.readFileSync(path.join(workspaces[0].path, file)))
+  for (const file of Object.values(word.files)) {
+    assert.equal(path.dirname(file), word.folder)
+    assert.match(file, /\.docx$/)
+    const parts = readWord(file)
+    assert.match(strFromU8(parts['[Content_Types].xml']), /wordprocessingml\.document\.main\+xml/)
+    assert.match(strFromU8(parts['_rels/.rels']), /Target="word\/document.xml"/)
+    assert.match(strFromU8(parts['word/document.xml']), /w:pStyle w:val="Heading1"/)
+  }
+  assert.match(strFromU8(readWord(word.files.teacher)['word/document.xml']), /Corrigé indicatif/)
+  const worksheet = readWord(word.files.student)
+  assert.ok(strFromU8(worksheet['word/_rels/document.xml.rels']).includes(sources.results[0].url))
+  assert.match(strFromU8(worksheet['word/styles.xml']), /en-GB/)
+  assert.ok(!Object.values(worksheet).some(value => strFromU8(value).includes('Corrigé indicatif')))
+  assert.match(strFromU8(readWord(word.files.assessment)['word/document.xml']), /<w:tbl>.*Total/s)
   const annual = await call(http, 'get_curriculum', { workspace, profile })
   assert.deepEqual(annual.prepared, plan.angles.map(a => a.axis))
   assert.deepEqual((await call(stdio, 'get_curriculum', { workspace, profile: { ...profile, group: '1G3' } })).prepared, [])
-  const updated = await call(http, 'edit_document', { ...ref(built), kind: 'student', text: '# My own worksheet' })
+  const editedText = '# My own worksheet\n\n> **Café** & <culture>\n\n1. *Read* [this](https://example.org/?a=1&b=2)\n2. Talk\n\n[Local](file:///test)'
+  const updated = await call(http, 'edit_document', { ...ref(built), kind: 'student', text: editedText })
+  assert.equal((await api('export_documents', wordArgs)).statusCode, 409)
+  const editedWord = await call(http, 'export_documents', { ...wordArgs, ...ref(updated) })
+  assert.notEqual(word.folder, editedWord.folder)
+  const revisedWorksheet = readWord(editedWord.files.student)
+  const body = strFromU8(revisedWorksheet['word/document.xml'])
+  assert.match(body, /My own worksheet/)
+  assert.match(body, /<w:b\/>.*Café.*&amp; &lt;culture&gt;/s)
+  assert.match(body, /<w:numPr>.*<w:i\/>.*Read.*<w:hyperlink/s)
+  const rels = strFromU8(revisedWorksheet['word/_rels/document.xml.rels'])
+  assert.match(rels, /https:\/\/example.org\/\?a=1&amp;b=2/)
+  assert.doesNotMatch(rels, /file:/)
+  assert.deepEqual(readWord(word.files.student), worksheet)
+  console.log('PASS DOCX copies via MCP: native structure, edits, links, separate worksheets and version checks')
   const modified = await call(stdio, 'update_course', { ...ref(updated), title: 'Another title' })
   assert.equal(modified.outdated, true)
   assert.equal((await api('export_documents', { ...ref(modified), confirmed: true })).statusCode, 409)
-  assert.equal(modified.documents.student, '# My own worksheet')
+  assert.equal((await api('export_documents', { ...wordArgs, ...ref(modified) })).statusCode, 409)
+  assert.equal(modified.documents.student, editedText)
   const archived = await call(http, 'update_course', { ...ref(modified), archived: true })
   assert.equal(archived.archived, true)
   assert.equal((await api('get_course', { workspace, id: archived.id })).json().revision, archived.revision)
@@ -319,6 +368,30 @@ try {
   const fallback = await call(http, 'plan_course', ref(another))
   assert.equal(fallback.engine, 'guided')
   assert.ok(fallback.warning)
+  const actions = events.filter(e => e.event === 'studio.action')
+  const schemaFailure = actions.find(e => e.reason === 'invalid_schema')
+  assert.equal(schemaFailure.action, 'build_course')
+  assert.equal(schemaFailure.field, 'answer')
+  assert.equal(schemaFailure.index, 0)
+  assert.equal(schemaFailure.status, 502)
+  assert.equal(schemaFailure.provider_status, 200)
+  const degraded = actions.at(-1)
+  assert.equal(degraded.outcome, 'fallback')
+  assert.equal(degraded.level, 'warn')
+  assert.equal(degraded.engine, 'guided')
+  assert.equal(degraded.reason, 'invalid_json')
+  assert.ok(degraded.model_ms >= 0)
+  assert.equal(degraded.transport, 'mcp_http')
+  assert.ok(events.some(e => e.event === 'studio.started' && e.request_id === degraded.request_id))
+  const stdioEvents = diagnostics.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+  assert.ok(stdioEvents.some(e => e.event === 'mcp.request' && e.action === 'get_course' && e.reason === 'invalid_input'))
+  const exported = stdioEvents.find(e => e.action === 'export_documents' && e.format === 'docx')
+  assert.equal(exported.transport, 'mcp_stdio')
+  assert.match(exported.request_id, /^[a-f0-9]{16}$/)
+  for (const privateText of [home, token, modelPlan.question, generated.id, details.lessons[0].answer, created.brief, 'Birmingham', 'PRIVATE_UNKNOWN_TOOL', '../../config']) {
+    assert.ok(!(diagnostics + JSON.stringify(events)).includes(privateText), 'studio content in diagnostics')
+  }
+  console.log('PASS safe studio diagnostics: MCP stderr, model schema rejection and guided fallback')
   console.log('PASS in-process pi, local simulated model and search, invalid response and configuration changes')
 } finally {
   await Promise.all([http.close(), stdio.close(), web.close(), provider.close()])

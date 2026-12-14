@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { McpServerConfig } from './config.js'
+import { callRef, elapsed, isSlow, log, reference, toolFields, type Fields } from './logging.js'
 
 const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g
 
@@ -58,6 +59,10 @@ interface ConnectedServer {
   cfg: McpServerConfig
   client: Client
   tools: ToolDefinition[]
+}
+
+function peerFields(name: string): Fields {
+  return { provider: name === 'bifrost' ? 'bifrost' : 'other', peer_ref: reference(name) }
 }
 
 export class McpRegistry {
@@ -138,20 +143,35 @@ export class McpRegistry {
   private async callWithReconnect(
     entry: ConnectedServer,
     toolName: string,
+    toolCallId: string,
     args: Record<string, unknown>,
     env: NodeJS.ProcessEnv
   ): Promise<Awaited<ReturnType<Client['callTool']>>> {
+    const start = performance.now()
+    const fields = { ...peerFields(entry.name), ...toolFields(toolName), call_ref: callRef(toolCallId) }
+    let attempt = 1
     try {
-      return await entry.client.callTool({ name: toolName, arguments: args })
-    } catch (err) {
-      // One reconnect attempt handles Bifrost restarts or expired MCP sessions.
+      let result
       try {
+        result = await entry.client.callTool({ name: toolName, arguments: args })
+      } catch (err) {
+        // One reconnect attempt handles Bifrost restarts or expired MCP sessions.
+        log('warn', 'mcp.retry', { ...fields, attempt, duration_ms: elapsed(start) }, err)
+        attempt++
         await entry.client.close().catch(() => {})
         entry.client = await this.connectClient(entry.name, entry.cfg, env)
-        return await entry.client.callTool({ name: toolName, arguments: args })
-      } catch {
-        throw err
+        result = await entry.client.callTool({ name: toolName, arguments: args })
       }
+      const duration_ms = elapsed(start)
+      const slow = isSlow(duration_ms)
+      log(result.isError ? 'warn' : slow || attempt > 1 ? 'info' : 'debug', 'mcp.call', {
+        ...fields, duration_ms, slow, attempt, outcome: result.isError ? 'error' : 'success',
+        reason: result.isError ? 'tool_failed' : undefined
+      })
+      return result
+    } catch (err) {
+      log('error', 'mcp.call', { ...fields, duration_ms: elapsed(start), attempt, outcome: 'error' }, err)
+      throw err
     }
   }
 
@@ -161,6 +181,8 @@ export class McpRegistry {
   ): Promise<ToolDefinition[]> {
     await Promise.all(
       entries.map(async ([name, cfg]) => {
+        const start = performance.now()
+        log('debug', 'mcp.connecting', peerFields(name))
         try {
           const client = await this.connectClient(name, cfg, env)
           const { tools: remoteTools } = await client.listTools()
@@ -174,9 +196,9 @@ export class McpRegistry {
               description,
               promptSnippet: snippet,
               parameters: normalizeSchema(tool.inputSchema),
-              execute: async (_toolCallId, params) => {
+              execute: async (toolCallId, params) => {
                 const args = params && typeof params === 'object' ? (params as Record<string, unknown>) : {}
-                const result = await this.callWithReconnect(entry, tool.name, args, env)
+                const result = await this.callWithReconnect(entry, tool.name, toolCallId, args, env)
                 const content = formatMcpContent(result.content)
                 if (result.isError) {
                   const msg = content.map(b => b.text).join('\n').trim() || `MCP tool ${tool.name} failed`
@@ -187,10 +209,9 @@ export class McpRegistry {
             } satisfies ToolDefinition
           })
           this.entries.set(name, entry)
-          console.log(`[vulcain] connected MCP server "${name}" (${entry.tools.length} tools)`)
+          log('info', 'mcp.connected', { ...peerFields(name), tool_count: entry.tools.length, duration_ms: elapsed(start) })
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          console.warn(`[vulcain] MCP server "${name}" unavailable: ${msg}`)
+          log('warn', 'mcp.unavailable', { ...peerFields(name), duration_ms: elapsed(start) }, err)
         }
       })
     )

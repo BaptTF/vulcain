@@ -3,6 +3,7 @@ import http from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import { createLog, requestId, scoped } from '../server/src/logging.ts'
 import { expandEnvVars, McpRegistry } from '../server/src/mcp.ts'
 
 async function startTestMcpServer(expectedAuth) {
@@ -70,6 +71,10 @@ assert.deepEqual(await reg.getTools({}), [])
 
 // 3. Connect to real Streamable HTTP MCP server with ${ENV_VAR} auth, list tools, execute success & error
 const srv = await startTestMcpServer('Bearer secret-key-42')
+const logs = []
+const write = createLog({ write: line => logs.push(JSON.parse(line)) }, 'debug')
+const turn_id = requestId()
+const trace = fn => scoped({ turn_id }, fn, write)
 try {
   const env = { TEST_MCP_KEY: 'secret-key-42' }
   const tools = await reg.getTools(
@@ -86,11 +91,15 @@ try {
   assert.ok(echo && fail)
   assert.equal(echo.label, 'Echo Text')
 
-  const okRes = await echo.execute('call-1', { message: 'bonjour' })
+  const okRes = await trace(() => echo.execute('call-1', { message: 'bonjour' }))
   assert.equal(okRes.content[0].text, 'echo:bonjour')
   assert.deepEqual(okRes.details, { server: 'bifrost' })
 
-  await assert.rejects(() => fail.execute('call-2', {}), /boom/)
+  await assert.rejects(() => trace(() => fail.execute('call-2', {})), /boom/)
+  const calls = logs.filter(e => e.event === 'mcp.call')
+  assert.deepEqual(calls.map(c => c.outcome), ['success', 'error'])
+  assert.ok(calls.every(e => e.turn_id === turn_id && e.provider === 'bifrost'))
+  assert.notEqual(calls[0].call_ref, calls[1].call_ref)
 
   // Cached return on identical config
   const cached = await reg.getTools(
@@ -103,8 +112,10 @@ try {
   assert.equal(cached.length, 2)
 
   // Auth failure degrades gracefully to 0 tools without throwing
-  const unauth = await reg.getTools({ bifrost: { url: srv.url, apiKey: 'wrong' } }, env)
+  const unauth = await trace(() => reg.getTools({ bifrost: { url: srv.url, apiKey: 'wrong' } }, env))
   assert.deepEqual(unauth, [])
+  assert.equal(logs.find(e => e.event === 'mcp.unavailable').upstream_status, 401)
+  assert.doesNotMatch(JSON.stringify(logs), /secret-key|bonjour|boom|call-[12]|echo_text|fail_tool|wrong|127\.0\.0\.1/)
 } finally {
   await reg.close()
   await srv.close()

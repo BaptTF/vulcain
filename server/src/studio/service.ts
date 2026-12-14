@@ -1,3 +1,4 @@
+import { annotate, elapsed, isSlow, log, reference, scoped, type Fields } from '../logging.js'
 import { develop, discuss, propose } from './assistant.js'
 import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema } from './contract.js'
 import { curriculum, preparedAxes } from './curriculum.js'
@@ -48,6 +49,69 @@ const corpusText = (supports: Course['supports']) => JSON.stringify(supports, (k
 
 type Handlers = {
   [A in Action]: (args: Input<A>, signal?: AbortSignal) => Results[A] | Promise<Results[A]>
+}
+
+function describeInput(action: Action, args: Input<Action>): Fields {
+  const fields: Fields = {}
+  if ('id' in args) fields.course_ref = reference(args.id)
+  if ('revision' in args) fields.expected_revision = args.revision
+  if (action === 'export_documents') fields.format = ('format' in args && args.format) || 'markdown'
+  if ('text' in args) fields.document = args.kind
+  if (action === 'search_supports') fields.web = 'web' in args && !!args.web
+  if (['discuss_course', 'plan_course', 'build_course'].includes(action)) {
+    fields.requested = ('engine' in args && args.engine) || 'auto'
+  }
+  return fields
+}
+
+function describeResult(result: Results[Action]): Fields {
+  if ('id' in result) return {
+    course_ref: reference(result.id), revision: result.revision, lessons: result.plan?.lessons.length,
+    supports: result.supports.length, engine: 'engine' in result ? result.engine : undefined
+  }
+  if ('results' in result) return { results: result.results.length }
+  if ('courses' in result) return { results: result.courses.length }
+  return {}
+}
+
+// An MCP tool failure can ride an HTTP 200. Record the operation once here,
+// independently of the transport and without serializing its input or output.
+async function observe<A extends Action>(action: A, raw: unknown, run: Handlers[A], signal?: AbortSignal): Promise<Results[A]> {
+  const start = performance.now()
+  try {
+    if (!Object.hasOwn(inputs, action)) throw new StudioError(404, 'Action inconnue.', 'invalid_action')
+    const parsed = inputs[action].safeParse(raw)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      const field = issue.path.join(' · ')
+      const reason = issue.code === 'custom' ? issue.message : 'Vérifiez les champs obligatoires et leur format.'
+      throw new StudioError(400, field ? `${reason} (${field})` : reason, 'invalid_input')
+    }
+    const args = parsed.data as Input<A>
+    const fields = describeInput(action, args)
+    annotate(fields)
+    if (fields.requested || fields.web) log('info', 'studio.started')
+    const result = await run(args, signal)
+    const duration_ms = elapsed(start)
+    const slow = isSlow(duration_ms)
+    const fallback = 'warning' in result && !!result.warning
+    const read = /^(list|get|check)_/.test(action) || (action === 'search_supports' && !fields.web)
+    log(fallback ? 'warn' : read && !slow ? 'debug' : 'info', 'studio.action', {
+      ...describeResult(result), duration_ms, slow, outcome: fallback ? 'fallback' : 'success'
+    })
+    return result
+  } catch (error) {
+    const status = error instanceof StudioError ? error.statusCode : 500
+    const cancelled = signal?.aborted
+    const reason = error instanceof StudioError ? error.reason ??
+      (status === 400 ? 'invalid_input' : status === 404 ? 'not_found' : status === 409 ? 'precondition' : undefined) : undefined
+    log(cancelled ? 'info' : status >= 500 ? 'error' : 'warn', 'studio.action', {
+      duration_ms: elapsed(start), status: cancelled ? 499 : status,
+      outcome: cancelled ? 'cancelled' : status >= 500 ? 'error' : 'rejected',
+      ...(cancelled ? { reason: 'client_closed' } : reason ? { reason } : {})
+    }, error instanceof StudioError ? undefined : error)
+    throw error
+  }
 }
 
 export function studioService(db: CourseStore) {
@@ -113,24 +177,15 @@ export function studioService(db: CourseStore) {
       const pack = documents(course, course.plan, value)
       return { ...db.save(args.workspace, course, { documents: pack, outdated: false }), ...info }
     },
-    export_documents: args => exportDocuments(db, args.workspace, db.get(args)),
+    export_documents: args => exportDocuments(db, args.workspace, db.get(args), args.format),
     edit_document(args) {
       const course = db.get(args)
       if (!course.documents) throw new StudioError(409, 'Construisez les documents avant de les modifier.')
       return db.save(args.workspace, course, { documents: { ...course.documents, [args.kind]: args.text } })
     }
   }
-  return async <A extends Action>(action: A, raw: unknown, signal?: AbortSignal) => {
-    if (!Object.hasOwn(inputs, action)) throw new StudioError(404, 'Action inconnue.')
-    const parsed = inputs[action].safeParse(raw)
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0]
-      const field = issue.path.join(' · ')
-      const reason = issue.code === 'custom' ? issue.message : 'Vérifiez les champs obligatoires et leur format.'
-      throw new StudioError(400, field ? `${reason} (${field})` : reason)
-    }
-    return handlers[action](parsed.data as Input<A>, signal)
-  }
+  return <A extends Action>(action: A, raw: unknown, signal?: AbortSignal) =>
+    scoped({ action }, () => observe(action, raw, handlers[action], signal))
 }
 
 export type StudioService = ReturnType<typeof studioService>

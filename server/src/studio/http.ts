@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { reportedStatus } from '../http-logging.js'
+import { annotate } from '../logging.js'
 import type { Action } from './contract.js'
 import { registerMcp } from './mcp.js'
 import { studioService } from './service.js'
@@ -12,9 +14,11 @@ export function registerStudio(app: FastifyInstance) {
     const controller = new AbortController()
     reply.raw.once('close', () => controller.abort())
     reply.header('cache-control', 'no-store')
+    annotate({ action: req.params.action })
     try {
       return await service(req)(req.params.action, req.body, controller.signal)
     } catch (e) {
+      reportedStatus(req, e instanceof StudioError ? e.statusCode : 500)
       if (e instanceof StudioError) return reply.code(e.statusCode).send({ error: e.message })
       return reply.code(500).send({ error: 'Impossible de traiter cette demande. Vérifiez la disponibilité de l’espace de travail.' })
     }

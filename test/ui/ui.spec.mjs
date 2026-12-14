@@ -1342,6 +1342,17 @@ for (let i = 0; i < 20; i++) {
 }
 check('toast opens the session scrolled to the end', scrolledToEnd)
 
+await page.route('**/api/chat', route => route.fulfill({
+  status: 503, headers: { 'x-request-id': 'ab0123456789cdef' }, body: 'not for display'
+}))
+const composer = page.locator('[data-testid="agent"] .aui-composer-input')
+await composer.fill('message without a backend')
+await composer.press('Enter')
+const reference = page.getByText('Réf. ab0123456789cdef', { exact: true })
+await reference.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+check('chat error exposes only the support reference', await reference.isVisible() && !await page.getByText('not for display').count())
+await page.unroute('**/api/chat')
+
 // --- workspace selector: fast switcher + open-folder explorer ---
 const wsTrigger = page.locator('.workspace-choice')
 const wsItem = text => page.locator('.ws-menu .ws-menu-item', { hasText: text }).first()

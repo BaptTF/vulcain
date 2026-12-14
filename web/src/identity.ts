@@ -11,6 +11,10 @@ export function storageKey(key: string) {
   return identity.user ? `vulcain.${identity.user.id}.${key}` : `vulcain.${key}`
 }
 
+export function withReference(message: string, id: string | null) {
+  return id && /^[0-9a-f]{16}$/.test(id) ? `${message} Réf. ${id}` : message
+}
+
 export async function checkSession(): Promise<Session> {
   const response = await fetch('/api/session', { cache: 'no-store' })
   if (!response.ok) throw new Error('Service indisponible.')

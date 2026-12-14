@@ -103,7 +103,11 @@ export const inputs = {
   save_plan: z.strictObject({ ...modify, plan: planSchema }),
   build_course: z.strictObject({ ...modify, confirmed: z.literal(true).describe('Uniquement après accord explicite du professeur sur cette révision du plan.'), engine }),
   edit_document: z.strictObject({ ...modify, kind: z.enum(docKinds), text: text(100000) }),
-  export_documents: z.strictObject({ ...modify, confirmed: z.literal(true).describe('Avec accord du professeur, créer un nouveau dossier de copies Markdown dans les notes.') })
+  export_documents: z.strictObject({
+    ...modify,
+    format: z.enum(['markdown', 'docx']).optional().describe('Copies Markdown par défaut, ou trois fichiers Word modifiables.'),
+    confirmed: z.literal(true).describe('Avec accord du professeur, créer un nouveau dossier de copies dans les notes.')
+  })
 }
 export type Action = keyof typeof inputs
 export type Input<A extends Action> = z.infer<typeof inputs[A]>

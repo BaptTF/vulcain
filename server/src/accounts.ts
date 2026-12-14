@@ -12,7 +12,7 @@ const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const expires = (seconds: number) => Date.now() + seconds * 1000
 
 type User = { id: string; name: string; email?: string }
-type Login = { state: string; nonce: string; verifier: string; destination: string }
+type Login = { state: string; nonce: string; verifier: string; destination: string; loginId?: string }
 type Session = { digest: string; marker: string; until: number; owner: string }
 type Account = {
   user: User
@@ -84,7 +84,7 @@ export class Accounts {
     if (!this.db.prepare('SELECT 1 FROM spaces WHERE owner = ?').get(owner)) this.createSpace(owner, 'Notes')
     const token = random()
     this.db.prepare('INSERT INTO sessions VALUES (?,?,?,?)').run(hash(token), owner, expires(sessionSeconds), randomUUID())
-    return token
+    return { token, owner }
   }
 
   session(token?: string) {
@@ -139,13 +139,13 @@ export class Accounts {
 
   byKey(token?: string) {
     if (!token) return
-    const key = this.db.prepare(`SELECT k.owner FROM agent_keys k JOIN people p ON p.id=k.owner
+    const key = this.db.prepare(`SELECT k.owner, k.id FROM agent_keys k JOIN people p ON p.id=k.owner
       WHERE k.digest=? AND p.realm=? AND k.until>?`).get(hash(token), this.scope, Date.now())
-    if (key) return this.account(String(key.owner))
+    if (key) return { account: this.account(String(key.owner)), keyId: String(key.id) }
   }
 
   revoke(owner: string, id: string) {
-    this.db.prepare('DELETE FROM agent_keys WHERE id=? AND owner=?').run(id, owner)
+    return !!this.db.prepare('DELETE FROM agent_keys WHERE id=? AND owner=?').run(id, owner).changes
   }
 
   close() {

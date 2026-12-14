@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, Clipboard, KeyRound, LoaderCircle, LogOut, Plus, ShieldCheck, UserRound } from 'lucide-react'
 import { req } from './api'
-import { checkSession, identity, startSession, type Session } from './identity'
+import { checkSession, identity, startSession, withReference, type Session } from './identity'
 import { Modal } from './studio/Controls'
 import { errorMessage } from './studio/api'
 
@@ -15,14 +15,15 @@ const signInMessages: Record<string, string> = {
 
 function SignIn({ problem }: { problem?: string }) {
   const status = new URLSearchParams(location.search).get('auth') ?? ''
-  const destination = location.pathname + location.hash
+  const ref = location.hash.match(/^#ref=([0-9a-f]{16})$/)?.[1]
+  const destination = location.pathname + (ref ? '' : location.hash)
   return <main className="studio sign-in">
     <section>
       <div className="login-brand"><img src="/art/vulcain.svg" alt="" />Vulcain</div>
       <img className="login-art" src="/art/desk.svg" alt="" />
       <h1>Votre atelier <em>d’anglais</em></h1>
       <p>Retrouvez vos notes, vos séquences et la progression de vos classes dans votre espace personnel.</p>
-      {problem || signInMessages[status] ? <p className="login-notice" role="status">{problem ?? signInMessages[status]}</p> : null}
+      {problem || signInMessages[status] ? <p className="login-notice" role="status">{problem ?? withReference(signInMessages[status], ref ?? null)}</p> : null}
       {problem ? <button className="primary" onClick={() => location.reload()}>Réessayer</button>
         : <a className="primary" href={`/auth/login?returnTo=${encodeURIComponent(destination)}`}>Continuer avec Authelia <ArrowRight /></a>}
       <small><ShieldCheck size={16} />Accès réservé aux comptes autorisés</small>

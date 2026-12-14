@@ -44,9 +44,11 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/web/dist/fonts /usr/share/fonts/opentype/vulcain
 RUN fc-cache -f
 
+ARG VULCAIN_REVISION
+ENV VULCAIN_REVISION=$VULCAIN_REVISION
 EXPOSE 7331
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -sf http://127.0.0.1:7331/healthz || exit 1
 
-CMD ["sh", "-c", "node scripts/bootstrap.mjs && node server/dist/index.js"]
+CMD ["sh", "-c", "node scripts/bootstrap.mjs && exec node server/dist/index.js"]

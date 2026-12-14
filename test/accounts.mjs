@@ -11,6 +11,7 @@ import { createApp } from '../server/dist/app.js'
 import { authConfig } from '../server/dist/auth.js'
 import { PiChatBackend } from '../server/dist/chat.js'
 import { loadConfig } from '../server/dist/config.js'
+import { createLog } from '../server/dist/logging.js'
 import { syncPiModels } from '../server/dist/pisync.js'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-identities-'))
@@ -109,7 +110,8 @@ Object.assign(process.env, {
   VULCAIN_AUTH: 'oidc', VULCAIN_PUBLIC_URL: base, VULCAIN_OIDC_ISSUER: provider,
   VULCAIN_OIDC_CLIENT_ID: 'vulcain', VULCAIN_OIDC_CLIENT_SECRET: clientSecret
 })
-const app = await createApp()
+const eventsLog = []
+const app = await createApp(createLog({ write: line => eventsLog.push(JSON.parse(line)) }, 'debug'))
 const mcp = new Client({ name: 'accounts-test', version: '1' })
 try {
   await app.listen({ host: '127.0.0.1', port: Number(new URL(base).port) })
@@ -127,6 +129,10 @@ try {
     if (scenario === 'invalid-state') flow.url.searchParams.set('state', randomUUID())
     const result = await redirect(flow.url, start.cookie)
     assert.equal(result.url.search, '?auth=failed')
+    const failure = eventsLog.findLast(e => e.event === 'auth.login')
+    assert.equal(result.url.hash, `#ref=${failure.request_id}`)
+    assert.equal(failure.stage, 'exchange')
+    assert.ok(eventsLog.some(e => e.event === 'auth.redirect' && e.request_id === failure.login_id))
   }
   console.log('PASS closed by default, unauthenticated APIs, state, nonce and missing flow')
   const a = await login('teacher-a')
@@ -165,6 +171,14 @@ try {
   const copies = await a.request('/api/studio/export_documents', exportArgs)
   assert.ok(copies.files.student)
   await b.request(`/api/fs/file?ws=Notes&path=${encodeURIComponent(copies.files.student)}`, undefined, 'GET', 404)
+  const wordArgs = { ...exportArgs, format: 'docx' }
+  await b.request('/api/studio/export_documents', wordArgs, 'POST', 404)
+  const word = await a.request('/api/studio/export_documents', wordArgs)
+  for (const resource of ['file', 'download']) {
+    const route = `/api/fs/${resource}?ws=Notes&path=${encodeURIComponent(word.files.student)}`
+    await b.request(route, undefined, 'GET', 404)
+    assert.equal((await a.request(route)).slice(0, 2), 'PK')
+  }
   assert.deepEqual((await b.request('/api/studio/list_courses', { workspace })).courses, [])
   await a.request('/api/chat', chat)
   assert.deepEqual((await b.request('/api/chat/sessions?workspace=Notes')).sessions, [])
@@ -196,6 +210,31 @@ try {
   const again = await login('teacher-a')
   assert.equal((await again.request(file)).content, note.content)
   assert.equal((await again.request(get, { workspace, id: course.id })).id, course.id)
+  const actors = eventsLog.filter(e => e.event === 'auth.login' && e.outcome === 'success').map(e => e.actor_ref)
+  assert.match(actors[0], /^[0-9a-f]{16}$/)
+  assert.notEqual(actors[0], actors[1])
+  assert.equal(actors[0], actors[2])
+  const personal = eventsLog.find(e => e.event === 'studio.action' && e.transport === 'mcp_http')
+  assert.equal(personal.actor_ref, actors[0])
+  const download = eventsLog.find(e => e.route === '/api/fs/download' && e.actor_ref === actors[0])
+  assert.equal(download.format, 'docx')
+  assert.ok(download.bytes > 0)
+  assert.equal(download.level, 'info')
+  assert.ok(eventsLog.some(e => e.route === '/api/fs/file' && e.file_ref === download.file_ref && e.actor_ref === actors[0]))
+  assert.ok(!eventsLog.some(e => e.actor_ref === actors[1] && e.workspace_ref === download.workspace_ref))
+  assert.ok(eventsLog.some(e => e.event === 'http.request' && e.request_id === personal.request_id && e.route === '/mcp'))
+  assert.match(personal.key_ref, /^[a-f0-9]{16}$/)
+  for (const event of ['auth.key_created', 'auth.key_revoked']) {
+    assert.ok(eventsLog.some(e => e.event === event && e.actor_ref === actors[0] && e.key_ref === personal.key_ref))
+  }
+  assert.ok(eventsLog.some(e => e.event === 'socket.closed' && e.actor_ref === actors[1] && e.close_code === 4001))
+  assert.ok(!eventsLog.some(e => e.route === '/api/health/ready'))
+  const logged = JSON.stringify(eventsLog)
+  for (const value of [clientSecret, key.token, key.id, a.session.marker, a.session.user.id, a.session.user.name,
+    course.id, note.path, note.content, chat.messages[0].content, 'teacher-a', 'teacher-b', 'shared-name']) {
+    assert.ok(!logged.includes(value), 'private account data in logs')
+  }
+  console.log('PASS correlated OIDC and personal MCP diagnostics without identity, tokens or content')
   console.log('PASS personal MCP keys, logout, socket closure and returning account')
   if (process.env.VULCAIN_TEST_BROWSER === '1') {
     const { testAccounts } = await import('./ui/accounts.spec.mjs')

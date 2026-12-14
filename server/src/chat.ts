@@ -6,7 +6,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { WebSocket } from 'ws'
 import { workspaceConfig } from './accounts.js'
 import { bindSocket } from './auth.js'
+import { observeTurn } from './chat-logging.js'
 import { findWorkspace, loadConfig, type ResolvedWorkspace, type VulcainConfig } from './config.js'
+import { annotate, log, reference, type Fields } from './logging.js'
 import { McpRegistry } from './mcp.js'
 import { syncPiModels } from './pisync.js'
 import { openModelRuntime } from './runtime.js'
@@ -72,6 +74,7 @@ export interface ChatSessionInfo {
 export interface ChatSession {
   readonly sessionId: string
   readonly isStreaming: boolean
+  readonly modelFields?: Pick<Fields, 'provider' | 'model_ref'>
   prompt(text: string): Promise<void>
   abort(): Promise<void>
   subscribe(listener: (event: ChatSessionEvent) => void): () => void
@@ -85,6 +88,7 @@ export interface ChatBackend {
   listSessions?(wsName: string, cwd: string): Promise<ChatSessionInfo[]>
   /** Drop the cached model catalog so the next session reads models.json again. */
   refreshModels?(): void
+  close?(): Promise<void>
 }
 
 const KIND_BY_TOOL: Record<string, string> = {
@@ -133,6 +137,11 @@ const MAX_OUTPUT_CHARS = 50000
 
 class PiChatSession implements ChatSession {
   constructor(private readonly session: AgentSession) {}
+
+  get modelFields(): ChatSession['modelFields'] {
+    const model = this.session.model
+    if (model) return { provider: model.provider === 'bifrost' ? 'bifrost' : 'other', model_ref: reference(model.id) }
+  }
 
   get sessionId(): string {
     return this.session.sessionId
@@ -270,6 +279,10 @@ export class PiChatBackend implements ChatBackend {
   private cachedEpoch = -1
   private readonly mcpRegistry = new McpRegistry()
 
+  close() {
+    return this.mcpRegistry.close()
+  }
+
   refreshModels(): void {
     this.runtimeEpoch += 1
     this.modelRuntime = null
@@ -320,7 +333,7 @@ export class PiChatBackend implements ChatBackend {
       ...(customTools.length > 0 ? { customTools } : {}),
       ...(sessionManager ? { sessionManager } : {})
     })
-    if (modelFallbackMessage) console.log(`[vulcain] ${modelFallbackMessage}`)
+    if (modelFallbackMessage) log('warn', 'chat.model_fallback', { outcome: 'fallback', reason: 'model_unavailable' })
     return new PiChatSession(session)
   }
 }
@@ -570,6 +583,9 @@ const SESSION_SWEEP_MS = 5 * 60 * 1000
 const HEARTBEAT_MS = 15_000
 
 interface LiveTurn {
+  id: string
+  aborted: boolean
+  stats?: ReturnType<ChatSession['getUsage']>
   session: ChatSession
   turn: TurnBuilder
   events: ChatSessionEvent[]
@@ -577,13 +593,9 @@ interface LiveTurn {
   promptPromise: Promise<void>
 }
 
-async function streamLiveToReply(
-  reply: FastifyReply,
-  live: LiveTurn,
-  aborting: Set<string>,
-  key: string
-): Promise<void> {
+async function streamLiveToReply(reply: FastifyReply, live: LiveTurn): Promise<void> {
   const session = live.session
+  const errorText = `L’assistant n’a pas pu répondre. Réf. ${live.id}`
   const stream = createUIMessageStream({
     async execute({ writer }) {
       const write = (part: Parameters<typeof writer.write>[0]): void => {
@@ -641,7 +653,7 @@ async function streamLiveToReply(
         finished = true
         closeParts()
         if (outcome === 'completed') {
-          const { usage, contextUsage } = session.getUsage()
+          const { usage, contextUsage } = live.stats ??= session.getUsage()
           write({ type: 'message-metadata', messageMetadata: { custom: { usage, contextUsage } } })
         }
         try {
@@ -691,10 +703,11 @@ async function streamLiveToReply(
             }
             break
           case 'error':
-            write({ type: 'error', errorText: event.message })
+            if (!live.aborted && !finished) write({ type: 'error', errorText })
+            finish(live.aborted ? 'aborted' : 'failed', errorText)
             break
           case 'done':
-            finish('completed')
+            finish(live.aborted ? 'aborted' : 'completed')
             break
         }
       }
@@ -704,26 +717,30 @@ async function streamLiveToReply(
       for (let i = snapshot.length; i < live.events.length; i += 1) handle(live.events[i]!)
       try {
         await live.promptPromise
-        if (!finished) finish(aborting.has(key) ? 'aborted' : 'completed')
-      } catch (err) {
+        if (!finished) finish(live.aborted ? 'aborted' : 'completed')
+      } catch {
         if (finished) return
-        const message = reply.request.account ? 'L’assistant n’a pas pu répondre.' : err instanceof Error ? err.message : String(err)
-        if (aborting.has(key)) {
+        if (live.aborted) {
           finish('aborted')
         } else {
-          write({ type: 'error', errorText: message })
-          finish('failed', message)
+          write({ type: 'error', errorText })
+          finish('failed', errorText)
         }
       } finally {
         clearInterval(beat)
         live.listeners.delete(handle)
       }
     },
-    onError: (err: unknown) => reply.request.account ? 'Réponse interrompue.' : err instanceof Error ? err.message : String(err)
+    onError: (err: unknown) => {
+      log('error', 'chat.stream_error', { outcome: 'error' }, err)
+      return `Réponse interrompue. Réf. ${live.id}`
+    }
   })
 
   reply.hijack()
-  void pipeUIMessageStreamToResponse({ response: reply.raw, stream }).catch(() => {})
+  void pipeUIMessageStreamToResponse({ response: reply.raw, stream }).catch(error => {
+    if (!reply.raw.destroyed) log('error', 'chat.stream_error', { outcome: 'error' }, error)
+  })
   try {
     await live.promptPromise
   } catch {}
@@ -750,10 +767,9 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     if (!synced) return
     modelsGeneration += 1
     active.refreshModels?.()
-    console.log(`[vulcain] synced pi models -> ${synced.file}`)
+    log('info', 'config.models_synced', { models_synced: synced.changed })
   }
   const liveTurns = new Map<string, LiveTurn>()
-  const aborting = new Set<string>()
   const eventClients = new Map<WebSocket, FastifyRequest>()
 
   const sessionKey = (ws: ResolvedWorkspace, threadId?: string): string => `${ws.root}\0${threadId ?? ''}`
@@ -775,22 +791,22 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     }
   }
 
-  const persistTurn = async (ws: ResolvedWorkspace, sessionId: string | undefined, turn: TurnRecord): Promise<void> => {
+  const persistTurn = async (ws: ResolvedWorkspace, sessionId: string | undefined, turn: TurnRecord) => {
     if (!sessionId) return
+    const meta = await withSessionLock(ws.root, sessionId, () => persistCompletedTurn(ws.root, sessionId, turn))
     try {
-      const meta = await withSessionLock(ws.root, sessionId, () => persistCompletedTurn(ws.root, sessionId, turn))
       broadcastDone(ws, { type: 'session-done', workspace: ws.name, sessionId, title: meta.title })
     } catch (err) {
-      if (err instanceof SessionIdError) return
-      console.error('[chat] persist turn failed', err)
+      log('warn', 'chat.notify_error', { persisted: true }, err)
     }
+    return true
   }
 
   async function getSession(ws: ResolvedWorkspace, threadId: string | undefined, reset: boolean): Promise<ChatSession> {
     applyModelConfig(loadConfig())
     const key = sessionKey(ws, threadId)
     let entry = sessions.get(key)
-    if (entry && (reset || (entry.generation !== modelsGeneration && !entry.chat.isStreaming))) {
+    if (entry && (reset || liveTurns.get(key)?.aborted || (entry.generation !== modelsGeneration && !entry.chat.isStreaming))) {
       dropSession(key)
       entry = undefined
     }
@@ -816,12 +832,15 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
   app.addHook('onClose', async () => {
     clearInterval(sweep)
     for (const key of sessions.keys()) dropSession(key)
+    await active.close?.()
   })
 
   app.post('/api/chat', async (request: FastifyRequest<{ Body: ChatRequestBody }>, reply) => {
+    const start = performance.now()
     const cfg = workspaceConfig(request)
     const ws = findWorkspace(cfg, request.body?.workspace ?? '')
     if (!ws) {
+      annotate({ reason: 'unknown_workspace' })
       reply.code(400).send({ error: 'unknown workspace' })
       return
     }
@@ -835,30 +854,35 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     const threadId = request.body?.sessionId
     const key = sessionKey(ws, threadId)
     const reset = Boolean(request.body?.reset)
+    annotate({ workspace_ref: reference(ws.root), thread_ref: reference(key), backend: active instanceof FakeChatBackend ? 'fake' : 'pi' })
 
     let session: ChatSession
     try {
       session = await getSession(ws, threadId, reset)
     } catch (err) {
-      reply.code(500).send({ error: ws.private ? 'Assistant indisponible.' : err instanceof Error ? err.message : String(err) })
+      annotate({ stage: 'setup', reason: 'assistant_unavailable' }, err)
+      reply.code(500).send({ error: 'Assistant indisponible.' })
       return
     }
 
+    annotate(session.modelFields ?? {})
     const inflight = liveTurns.get(key)
     if (session.isStreaming && inflight) {
-      await streamLiveToReply(reply, inflight, aborting, key)
+      annotate({ turn_id: inflight.id })
+      log('info', 'chat.resumed')
+      await streamLiveToReply(reply, inflight)
       return
     }
     if (session.isStreaming) {
-      aborting.add(key)
       try {
         await session.abort()
-      } catch {}
+      } catch (error) {
+        log('warn', 'chat.abort', { outcome: 'error' }, error)
+      }
       dropSession(key)
       session = await getSession(ws, threadId, false)
     }
 
-    aborting.delete(key)
     const chat = session
     if (threadId) {
       try {
@@ -872,28 +896,46 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
       }
     }
 
+    annotate({ turn_id: request.id })
+    const observer = observeTurn(start)
     const turn = new TurnBuilder()
     turn.userText = text
     const events: ChatSessionEvent[] = []
     const listeners = new Set<(event: ChatSessionEvent) => void>()
     const unsubAll = session.subscribe(event => {
+      observer.event(event)
       turn.apply(event)
       events.push(event)
       for (const listener of listeners) listener(event)
     })
-    const promptPromise = session.prompt(text).finally(() => unsubAll())
-    const live: LiveTurn = { session, turn, events, listeners, promptPromise }
+    let failure: { error: unknown } | undefined
+    const promptPromise = session.prompt(text).catch(error => {
+      failure = { error }
+      throw error
+    }).finally(() => unsubAll())
+    const live: LiveTurn = { id: request.id, aborted: false, session, turn, events, listeners, promptPromise }
     liveTurns.set(key, live)
-    await streamLiveToReply(reply, live, aborting, key)
-    const stillCurrent = sessions.get(key)?.chat === chat
-    const wasAborted = aborting.delete(key)
-    liveTurns.delete(key)
-    if (!wasAborted && stillCurrent) await persistTurn(ws, threadId, turn.toTurn())
-    else if (threadId) {
+    await streamLiveToReply(reply, live)
+    // An immediate retry may already own the thread by the time abort settles.
+    const stillCurrent = sessions.get(key)?.chat === chat && liveTurns.get(key) === live
+    if (liveTurns.get(key) === live) liveTurns.delete(key)
+    let persisted: boolean | undefined
+    if (!live.aborted && stillCurrent) {
+      try {
+        persisted = await persistTurn(ws, threadId, turn.toTurn())
+      } catch (error) {
+        observer.end('persist_failed', false, live.stats, error)
+        return
+      }
+    } else if (live.aborted && threadId && !liveTurns.has(key) && readMeta(ws.root, threadId)?.streaming) {
       try {
         upsertSession(ws.root, threadId, { streaming: false })
-      } catch {}
+      } catch (error) {
+        log('error', 'chat.persist_error', { stage: 'storage', reason: 'persist_failed' }, error)
+      }
     }
+    const reason = live.aborted ? 'abort_requested' : !stillCurrent ? 'session_replaced' : failure ? 'prompt_failed' : undefined
+    observer.end(reason, persisted, live.stats, failure?.error)
   })
 
   app.post('/api/chat/reset', async (request, reply) => {
@@ -922,18 +964,24 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     const key = sessionKey(ws, body.sessionId)
     const prefix = sessionKey(ws)
     const keys = new Set<string>([key])
-    for (const [k, e] of sessions) {
-      if (k.startsWith(prefix) && e.chat.isStreaming) keys.add(k)
+    if (!body.sessionId) {
+      for (const [k, e] of sessions) {
+        if (k.startsWith(prefix) && e.chat.isStreaming) keys.add(k)
+      }
     }
-    for (const k of keys) aborting.add(k)
     await Promise.all(
       [...keys].map(async k => {
         const entry = sessions.get(k)
         if (!entry) return
+        const live = liveTurns.get(k)
+        if (live) live.aborted = true
         try {
           await entry.chat.abort()
-        } catch {}
-        if (entry.chat.isStreaming) dropSession(k)
+          log('info', 'chat.abort', { turn_id: live?.id, outcome: 'success' })
+        } catch (error) {
+          log('error', 'chat.abort', { turn_id: live?.id, outcome: 'error' }, error)
+        }
+        if (entry.chat.isStreaming && sessions.get(k) === entry) dropSession(k)
       })
     )
     reply.send({ ok: true })
@@ -1074,7 +1122,8 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     try {
       session = await getSession(ws, sessionId, false)
     } catch (err) {
-      reply.code(500).send({ error: ws.private ? 'Assistant indisponible.' : err instanceof Error ? err.message : String(err) })
+      annotate({ stage: 'setup', reason: 'assistant_unavailable' }, err)
+      reply.code(500).send({ error: 'Assistant indisponible.' })
       return
     }
     reply.send({ commands: await session.commands() })

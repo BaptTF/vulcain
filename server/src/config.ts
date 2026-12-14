@@ -1,6 +1,7 @@
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
+import { log } from './logging.js'
 
 export interface WorkspaceDef {
   name: string
@@ -131,37 +132,38 @@ function normalize(raw: Record<string, unknown>): VulcainConfig {
 
 function rememberGood(cfg: VulcainConfig, text: string): void {
   cachedGood = { cfg, text }
+  if (invalidWarned) log('info', 'config.restored')
   invalidWarned = false
   if (persistedLastGoodText === text) return
   try {
     writeAtomic(lastGoodConfigPath(), text)
     persistedLastGoodText = text
   } catch (err) {
-    console.warn('[vulcain] could not persist last-good config:', err)
+    log('warn', 'config.backup_failed', {}, err)
   }
 }
 
-function warnOnce(message: string): void {
+function warnOnce(reason: 'invalid' | 'missing', source: 'memory' | 'backup' | 'defaults'): void {
   if (invalidWarned) return
   invalidWarned = true
-  console.warn(`[vulcain] ${message}`)
+  log('warn', 'config.fallback', { reason: reason === 'missing' ? 'missing_config' : 'invalid_config', source })
 }
 
 function fallback(reason: 'invalid' | 'missing'): VulcainConfig {
   if (cachedGood) {
-    if (reason === 'invalid') warnOnce('config.json is invalid, using last good config')
+    warnOnce(reason, 'memory')
     return cachedGood.cfg
   }
   const backupText = readText(lastGoodConfigPath())
   const backup = backupText !== undefined ? parseObject(backupText) : undefined
   if (backup && backupText !== undefined) {
-    warnOnce(reason === 'invalid' ? 'config.json is invalid, using last good config' : 'config.json missing, using last good config')
+    warnOnce(reason, 'backup')
     const cfg = normalize(backup)
     cachedGood = { cfg, text: backupText }
     persistedLastGoodText = backupText
     return cfg
   }
-  if (reason === 'invalid') warnOnce('config.json is invalid, using defaults')
+  warnOnce(reason, 'defaults')
   return normalize({})
 }
 
@@ -175,7 +177,7 @@ export function resetConfigCache(): void {
 export function loadConfig(): VulcainConfig {
   const text = readText(configPath())
   if (text !== undefined) {
-    if (cachedGood && cachedGood.text === text) return cachedGood.cfg
+    if (cachedGood?.text === text && !invalidWarned) return cachedGood.cfg
     const raw = parseObject(text)
     if (raw) {
       const cfg = normalize(raw)

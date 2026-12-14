@@ -1,7 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { annotate, dimension, elapsed, log, reference, requestId, scoped, traces } from '../logging.js'
 import { inputs, type Action } from './contract.js'
 import { curriculum, defaultProfile, grades } from './curriculum.js'
 import type { StudioService } from './service.js'
@@ -21,7 +23,46 @@ const descriptions: Record<Action, string> = {
   save_plan: 'Soumettre son propre plan ou modifier le plan complet sans modèle externe. Un à deux axes distincts, supportId vide ou du corpus, de 1 à 10 séances.',
   build_course: 'Après validation explicite du plan par le professeur uniquement, construire ou remplacer les trois fiches. Mode model : transmet le contexte au modèle configuré.',
   edit_document: 'Remplacer une seule fiche Markdown déjà construite après accord sur la révision courante.',
-  export_documents: 'Créer avec accord trois copies Markdown dans un nouveau dossier du workspace. Ne remplace jamais un fichier. Renvoie les chemins relatifs.'
+  export_documents: 'Avec accord, créer trois copies dans un nouveau dossier du workspace : Markdown par défaut ou Word (format: "docx"). Ne remplace jamais un fichier. Renvoie les chemins relatifs.'
+}
+
+// Invalid arguments and unknown tools are rejected by the SDK *before* our
+// service runs. Observe only envelope metadata, without parsing arguments twice.
+export function observeRpc(source: Transport, transport: 'mcp_http' | 'mcp_stdio'): Transport {
+  const observed: Transport = {
+    start() {
+      source.onclose = () => observed.onclose?.()
+      source.onerror = error => {
+        log('warn', 'mcp.transport_error', { transport }, error)
+        observed.onerror?.(error)
+      }
+      source.onmessage = (message, extra) => {
+        const receive = () => observed.onmessage?.(message, extra)
+        if (!('method' in message && 'id' in message)) return receive()
+        const rpc = dimension('rpc', message.method) ?? 'other'
+        const name = rpc === 'tools/call' && message.params?.name
+        const action = typeof name === 'string' && Object.hasOwn(inputs, name) ? name as Action : undefined
+        const request_id = transport === 'mcp_stdio' ? requestId() : traces.getStore()?.fields.request_id ?? requestId()
+        scoped({ transport, rpc, action, request_id }, receive)
+      }
+      return source.start()
+    },
+    send(message, options) {
+      const context = traces.getStore()
+      const fields = context?.fields
+      const duration_ms = context && elapsed(context.start)
+      const rejected = 'result' in message && message.result.isError && !message.result._meta?.request_id
+      if ('error' in message || rejected) {
+        const unknownTool = fields?.rpc === 'tools/call' && !fields.action
+        log('warn', 'mcp.request', { transport, duration_ms, outcome: 'rejected', reason: unknownTool ? 'invalid_action' : 'invalid_input' })
+      } else if ('result' in message && fields?.rpc !== 'tools/call') {
+        log('debug', 'mcp.request', { transport, duration_ms, outcome: 'success' })
+      }
+      return source.send(message, options)
+    },
+    close: () => source.close()
+  }
+  return observed
 }
 
 export function createMcp(service: StudioService) {
@@ -38,12 +79,13 @@ export function createMcp(service: StudioService) {
       inputSchema: inputs[action],
       annotations: { readOnlyHint, destructiveHint: !readOnlyHint && !['create_course', 'export_documents'].includes(action), openWorldHint: ['search_supports', 'discuss_course', 'plan_course', 'build_course'].includes(action) }
     }, async (args: unknown, { signal }: { signal: AbortSignal }) => {
+      const _meta = { request_id: traces.getStore()?.fields.request_id }
       try {
         const result = await service(action, args, signal)
-        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: { ...result } }
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: { ...result }, _meta }
       } catch (error) {
         const text = error instanceof StudioError ? error.message : 'Action indisponible. Relisez la séquence avant de réessayer.'
-        return { content: [{ type: 'text' as const, text }], isError: true }
+        return { content: [{ type: 'text' as const, text }], isError: true, _meta }
       }
     })
   }
@@ -57,27 +99,42 @@ export function registerMcp(app: FastifyInstance, service: (req: FastifyRequest)
     method: ['POST', 'GET', 'DELETE'], url: '/mcp', bodyLimit: 1024 * 1024,
     async onRequest(req, reply) {
       const token = process.env.VULCAIN_MCP_TOKEN?.trim()
-      if (!req.accounts && !token) return reply.code(404).send({ error: 'MCP HTTP désactivé.' })
+      if (!req.accounts && !token) {
+        annotate({ reason: 'mcp_disabled' })
+        return reply.code(404).send({ error: 'MCP HTTP désactivé.' })
+      }
       const origin = req.headers.origin
       if (origin && ![`https://${req.headers.host}`, `http://${req.headers.host}`].includes(origin)) {
+        annotate({ reason: 'origin_denied' })
         return reply.code(403).send({ error: 'Origine refusée.' })
       }
-      if (req.accounts) req.account = req.accounts.byKey(req.headers.authorization?.match(/^Bearer (vul_[\w-]+)$/i)?.[1])
-      if (req.accounts ? !req.account : !timingSafeEqual(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) {
+      const agent = req.accounts?.byKey(req.headers.authorization?.match(/^Bearer (vul_[\w-]+)$/i)?.[1])
+      if (req.accounts ? !agent : !timingSafeEqual(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) {
+        annotate({ reason: 'key_invalid' })
         return reply.header('www-authenticate', 'Bearer').code(401).send({ error: 'Authentification requise.' })
+      }
+      if (agent) {
+        req.account = agent.account
+        annotate({ actor_ref: reference(agent.account.user.id), key_ref: reference(agent.keyId) })
       }
       if (req.method !== 'POST') return reply.header('allow', 'POST').code(405).send()
     },
     async handler(req, reply) {
       const server = createMcp(service(req))
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
-      await server.connect(transport)
+      await server.connect(observeRpc(transport, 'mcp_http'))
       reply.hijack()
       reply.raw.once('close', () => { void server.close() })
       try {
         await transport.handleRequest(req.raw, reply.raw, req.body)
-      } catch {
-        if (!reply.raw.headersSent) reply.raw.writeHead(500, { 'content-type': 'application/json' })
+      } catch (error) {
+        if (!reply.raw.headersSent && !reply.raw.destroyed) {
+          annotate({ reason: 'transport_failed' }, error)
+          reply.raw.writeHead(500, { 'content-type': 'application/json' })
+        } else {
+          log('error', 'mcp.transport_error', { outcome: 'error' }, error)
+          if (reply.raw.destroyed || reply.raw.writableEnded) return
+        }
         reply.raw.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: 'Erreur MCP' }, id: null }))
       }
     }

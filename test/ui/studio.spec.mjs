@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { strFromU8, unzipSync } from 'fflate'
 import { chromium } from 'playwright'
 
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = []
+const exportsLog = []
+page.on('console', msg => {
+  if (msg.text().startsWith('{') && msg.text().includes('"event":"document.export"')) exportsLog.push(JSON.parse(msg.text()))
+})
 page.on('pageerror', e => errors.push(e.message))
 const btn = (name, root = page) => root.getByRole('button', { name, exact: true })
 const field = (name, root = page) => root.getByLabel(name, { exact: true })
 const dialog = page.getByRole('dialog')
+const wordButton = () => btn('Exporter en Word (.docx)')
+async function download(control, filename) {
+  const event = page.waitForEvent('download', { timeout: 45000 })
+  await control.click()
+  const file = await event
+  assert.match(file.suggestedFilename(), filename)
+  assert.equal(await file.failure(), null)
+  return fs.readFileSync(await file.path())
+}
+const wordXml = data => strFromU8(unzipSync(data)['word/document.xml'])
 const widthCheck = async () => assert.ok(await page.evaluate(() =>
   [document.documentElement, ...document.querySelectorAll('.studio-scroll,.compose-controls,.profile-controls .picker span')].every(e => e.scrollWidth <= e.clientWidth)
 ))
@@ -53,8 +69,11 @@ try {
     return post('save_plan', { ...target, revision, plan })
   })
   assert.equal(updated.plan.question, 'A new question from an agent?')
+  const conflict = page.waitForResponse(response => response.url().endsWith('/api/studio/save_plan') && response.status() === 409)
   await btn('Enregistrer le plan', dialog).click()
-  await dialog.getByText(/modifiée ailleurs/).waitFor()
+  const ref = (await conflict).headers()['x-request-id']
+  assert.match(ref, /^[a-f0-9]{16}$/)
+  await dialog.getByText(new RegExp(`modifiée ailleurs.*Réf. ${ref}`)).waitFor()
   assert.equal(await field('Problématique', dialog).inputValue(), 'This draft is being edited.')
   await btn('Annuler', dialog).click()
   await page.getByText(updated.plan.question, { exact: true }).waitFor()
@@ -65,26 +84,63 @@ try {
   await btn('Construire le cours').click()
   await btn('Valider et construire', dialog).click()
   await page.locator('.document-body').getByText('Can a statue tell two stories?', { exact: true }).waitFor()
+  const teacher = wordXml(await download(wordButton(), / - Fiche professeur\.docx$/))
+  assert.match(teacher, /Corrigé indicatif/)
+  await btn('Évaluation').click()
+  await page.getByRole('cell', { name: 'Total' }).waitFor()
+  const rubric = wordXml(await download(wordButton(), / - Évaluation\.docx$/))
+  assert.match(rubric, /<w:tbl>.*Total.*\/ 20/s)
+  assert.equal((await download(btn('Exporter en PDF'), / - Évaluation\.pdf$/)).toString('ascii', 0, 4), '%PDF')
   await btn('Fiche élève').click()
   assert.ok(!(await page.locator('.document-body').innerText()).includes('Corrigé'))
-  const downloaded = page.waitForEvent('download', { timeout: 45000 })
-  await btn('Exporter en PDF').click()
-  const pdf = await downloaded
-  assert.ok(pdf.suggestedFilename().endsWith('.pdf'))
-  assert.equal(await pdf.failure(), null)
+  const worksheet = wordXml(await download(wordButton(), / - Fiche élève\.docx$/))
+  assert.match(worksheet, /Can a statue tell two stories\?/)
+  assert.doesNotMatch(worksheet, /Corrigé/)
+  assert.equal((await download(btn('Exporter en PDF'), / - Fiche élève\.pdf$/)).toString('ascii', 0, 4), '%PDF')
   await btn('Modifier la fiche').click()
   await field('Contenu Markdown', dialog).fill('# My own worksheet\n\nAn edited task.')
   await btn('Enregistrer', dialog).click()
   await page.getByText('An edited task.').waitFor()
+  const edited = wordXml(await download(wordButton(), / - Fiche élève\.docx$/))
+  assert.match(edited, /An edited task\./)
+  assert.doesNotMatch(edited, /Corrigé|Can a statue tell two stories/)
+  await btn('Options d’export Word').click()
+  const pack = unzipSync(await download(page.getByRole('menuitem', { name: /Les trois fiches Word/ }), / - Fiches Word\.zip$/))
+  assert.deepEqual(Object.keys(pack).sort(), ['1 - Fiche professeur.docx', '2 - Fiche élève.docx', '3 - Évaluation.docx'])
+  for (const [name, file] of Object.entries(pack)) {
+    const parts = Object.entries(unzipSync(file)).map(([part, bytes]) => [part, strFromU8(bytes)])
+    const invalid = await page.evaluate(xml => xml.filter(([, text]) =>
+      new DOMParser().parseFromString(text, 'application/xml').querySelector('parsererror')
+    ).map(([part]) => part), parts)
+    assert.deepEqual(invalid, [], `Invalid XML in ${name}`)
+  }
+  assert.equal(wordXml(pack['1 - Fiche professeur.docx']), teacher)
+  assert.equal(wordXml(pack['2 - Fiche élève.docx']), edited)
+  assert.equal(wordXml(pack['3 - Évaluation.docx']), rubric)
   await btn('Copier dans les notes').click()
   await btn('Créer les copies', dialog).click()
   await page.getByText(/Copies enregistrées/).waitFor()
   await page.getByRole('link', { name: 'Ouvrir dans les notes' }).click()
   await page.locator('[data-testid="editor"] .cm-content', { hasText: 'An edited task.' }).first().waitFor()
+  assert.match(wordXml(await download(btn('Exporter la note en Word (.docx)'), /2 - Fiche élève\.docx$/)), /An edited task\./)
+  for (const [format, kind] of [['docx', 'student'], ['pdf', 'assessment'], ['zip', 'all'], ['docx', 'note']]) {
+    assert.ok(exportsLog.some(e => e.format === format && e.document === kind && e.bytes > 0 && e.outcome === 'generated'))
+  }
+  assert.doesNotMatch(JSON.stringify(exportsLog), /[.]docx|[.]pdf|[.]zip|An edited task|Corrigé|Ellis Island/)
   await page.goBack()
   await page.reload()
   await btn('Fiche élève').click()
   await page.getByText('An edited task.').waitFor()
+  await btn('Copier dans les notes').click()
+  await btn('Word (.docx)', dialog).click()
+  await btn('Créer les copies', dialog).click()
+  await page.getByRole('link', { name: 'Ouvrir dans les notes' }).click()
+  const saved = page.getByRole('link', { name: 'Télécharger le document Word' })
+  assert.equal(await saved.evaluate(async link => (await fetch(link.href)).headers.get('content-type')),
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+  assert.equal(wordXml(await download(saved, /2 - Fiche élève\.docx$/)), edited)
+  assert.equal(await page.locator('[data-testid="editor"] .cm-content').count(), 0)
+  await page.goBack()
   await btn('Programme officiel').click()
   await page.getByText(/Annexe 4/).waitFor()
   await page.getByText('Repères par activité langagière').click()
@@ -151,9 +207,12 @@ try {
   await page.locator('.document-body').waitFor()
   await btn('Fiche élève').click()
   await page.getByText('Today the train is running late.').waitFor()
+  const mobile = wordXml(await download(wordButton(), /Fiche élève\.docx$/))
+  assert.match(mobile, /Today the train is running late\./)
+  assert.doesNotMatch(mobile, /Corrigé/)
   await widthCheck()
   assert.deepEqual(errors, [])
-  console.log('PASS atelier bureau et mobile : discussion, plan, révision, validation, PDF, édition, historique et référentiels')
+  console.log('PASS atelier bureau et mobile : discussion, plan, révision, validation, PDF, Word, ZIP, notes, édition, historique et référentiels')
 } finally {
   await browser.close()
 }

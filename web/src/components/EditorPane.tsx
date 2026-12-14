@@ -24,7 +24,8 @@ import { json } from '@codemirror/lang-json'
 import { tags as t } from '@lezer/highlight'
 import { indentWithTab } from '@codemirror/commands'
 import { toast } from 'sonner'
-import { BookOpen, Check, Plus } from 'lucide-react'
+import { BookOpen, Check, Download, FileText, Plus } from 'lucide-react'
+import { downloadWord } from '../download'
 import { subscribeWatch } from '../watch-client'
 import * as api from '../api'
 import { NativePdfFrame } from './PdfViewer'
@@ -113,6 +114,7 @@ const baseExtensions: Extension[] = [
 ]
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i
+const WORD_EXT = /\.docx$/i
 
 const AUTOSAVE_DELAY = 1000
 const SAVE_GUARD_WINDOW = 400
@@ -129,6 +131,7 @@ export default function EditorPane({
 }: Props) {
   const [contents, setContents] = useState<Record<string, string>>({})
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
+  const [exporting, setExporting] = useState(false)
   const contentsRef = useRef<Record<string, string>>({})
   contentsRef.current = contents
   const dirtyRef = useRef<Record<string, boolean>>({})
@@ -179,7 +182,7 @@ export default function EditorPane({
 
   const loadFile = useCallback(
     (path: string, opts?: { force?: boolean }) => {
-      if (!opts?.force && contentsRef.current[path] !== undefined) return
+      if (WORD_EXT.test(path) || (!opts?.force && contentsRef.current[path] !== undefined)) return
       let cancelled = false
       api
         .readFile(ws, path)
@@ -309,6 +312,13 @@ export default function EditorPane({
         <div className="editor-pdf">
           <NativePdfFrame src={api.fileUrl(ws, activePath)} title={activePath} />
         </div>
+      ) : WORD_EXT.test(activePath) ? (
+        <div className="empty-state note-welcome">
+          <FileText size={32} />
+          <h2>{activePath.split('/').pop()}</h2>
+          <p>Ouvrez ce document dans Word ou LibreOffice pour le modifier.</p>
+          <a className="primary" download href={api.downloadUrl(ws, activePath)}><Download />Télécharger le document Word</a>
+        </div>
       ) : (
         <><div className={`editor-area${/\.(md|txt)$/i.test(activePath) ? ' prose-editor' : ''}`}>
           <div className="editor-half">
@@ -326,6 +336,17 @@ export default function EditorPane({
         <div className="note-status">
           <span>{content.trim() ? content.trim().split(/\s+/).length : 0} mots</span>
           {dirty[activePath] ? 'Modifications en cours' : contents[activePath] !== undefined && <span><Check size={14} />Enregistré</span>}
+          {ws !== '__config__' && /\.md$/i.test(activePath) && <button className="note-word" aria-label="Exporter la note en Word (.docx)"
+            disabled={exporting || !content.trim()} onClick={async () => {
+              setExporting(true)
+              try {
+                await downloadWord(activePath.split('/').pop()!.replace(/\.md$/i, '') || 'Note', content)
+              } catch {
+                toast.error('Échec de l’export Word de la note.')
+              } finally {
+                setExporting(false)
+              }
+            }}><Download size={14} />Word</button>}
         </div></>
       )}
     </>

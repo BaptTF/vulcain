@@ -112,7 +112,7 @@ export default function Notes({ workspace: activeWs, theme, choose, focusSession
     const copy = sessionStorage.getItem(key)
     if (!copy) return
     sessionStorage.removeItem(key)
-    if (/^Cours - [\p{Letter}\p{Number} -]+\/[123] - [\p{Letter} ]+\.md$/u.test(copy)) openFile(copy)
+    if (/^Cours - [\p{Letter}\p{Number} -]+\/[123] - [\p{Letter} ]+\.(md|docx)$/u.test(copy)) openFile(copy)
   }, [openFile, activeWs])
 
   const closeTab = useCallback((path: string) => {

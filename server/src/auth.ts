@@ -3,10 +3,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as oidc from 'openid-client'
 import type { WebSocket } from 'ws'
 import { Accounts, loginSeconds, sessionSeconds } from './accounts.js'
+import { observeSocket } from './http-logging.js'
+import { annotate, log, reference, type Fields } from './logging.js'
 
 const sockets = new Map<string, Set<WebSocket>>()
 
 export function bindSocket(req: FastifyRequest, socket: WebSocket) {
+  observeSocket(req, socket)
   const session = req.session
   if (!session) return
   const peers = sockets.get(session.digest) ?? new Set<WebSocket>()
@@ -24,11 +27,15 @@ export function bindSocket(req: FastifyRequest, socket: WebSocket) {
 const loopback = (host: string) => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)
 
 function origin(value: string) {
-  const url = new URL(value)
-  if (url.origin !== value.replace(/\/$/, '') || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url.hostname)))) {
-    throw new Error('Origine OIDC invalide. Utilisez une origine HTTPS sans chemin.')
+  const url = URL.parse(value)
+  if (!url || url.origin !== value.replace(/\/$/, '') || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url.hostname)))) {
+    throw configError('Origine OIDC invalide. Utilisez une origine HTTPS sans chemin.')
   }
   return url.origin
+}
+
+function configError(message: string) {
+  return Object.assign(new Error(message), { code: 'OIDC_INVALID_CONFIG' })
 }
 
 export function authConfig(host: string) {
@@ -39,11 +46,11 @@ export function authConfig(host: string) {
   const secret = env.VULCAIN_OIDC_CLIENT_SECRET?.trim()
   const client = env.VULCAIN_OIDC_CLIENT_ID?.trim()
   if (mode !== 'oidc' || !env.VULCAIN_OIDC_ISSUER || !env.VULCAIN_PUBLIC_URL || !client || !secret) {
-    throw new Error('Configuration de connexion incomplète. Configurez OIDC ou choisissez explicitement le mode local isolé.')
+    throw configError('Configuration de connexion incomplète. Configurez OIDC ou choisissez explicitement le mode local isolé.')
   }
   const issuer = origin(env.VULCAIN_OIDC_ISSUER)
   const site = origin(env.VULCAIN_PUBLIC_URL)
-  if (issuer.startsWith('http:') && !site.startsWith('http:')) throw new Error('Émetteur HTTPS requis.')
+  if (issuer.startsWith('http:') && !site.startsWith('http:')) throw configError('Émetteur HTTPS requis.')
   return { issuer, site, secret, client }
 }
 
@@ -85,13 +92,16 @@ export async function registerAuth(app: FastifyInstance, host: string) {
     try {
       await discover()
       return { ready: true }
-    } catch {
+    } catch (error) {
+      annotate({ stage: 'discovery', reason: 'oidc_failed' }, error)
       return reply.code(503).send({ ready: false })
     }
   })
   app.get('/auth/login', async (req, reply) => {
+    let stage: Fields['stage'] = 'discovery'
     try {
       const provider = await discover()
+      stage = 'authorize'
       const verifier = oidc.randomPKCECodeVerifier()
       const state = oidc.randomState()
       const nonce = oidc.randomNonce()
@@ -100,33 +110,49 @@ export async function registerAuth(app: FastifyInstance, host: string) {
         response_type: 'code', scope: 'openid profile email', redirect_uri: callback, state, nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256'
       })
-      const flow = accounts.begin({ state, nonce, verifier, destination: target })
+      const flow = accounts.begin({ state, nonce, verifier, destination: target, loginId: req.id })
+      log('info', 'auth.redirect', { login_id: req.id, outcome: 'success' })
       return reply.setCookie(flowName, flow, { ...options, maxAge: loginSeconds }).redirect(url.href)
-    } catch {
-      return reply.redirect('/?auth=unavailable')
+    } catch (error) {
+      log('error', 'auth.redirect', { stage, outcome: 'error', reason: 'oidc_failed' }, error)
+      return reply.redirect(`/?auth=unavailable#ref=${req.id}`)
     }
   })
   app.get('/auth/callback', async (req, reply) => {
     reply.clearCookie(flowName, options)
     const pending = accounts.consume(req.cookies[flowName] ?? '')
-    if (!pending) return reply.redirect('/?auth=expired')
+    if (!pending) {
+      log('warn', 'auth.login', { outcome: 'rejected', reason: 'flow_expired' })
+      return reply.redirect(`/?auth=expired#ref=${req.id}`)
+    }
+    annotate({ login_id: pending.loginId })
+    let stage: Fields['stage'] = 'discovery'
     try {
       const provider = await discover()
+      stage = 'exchange'
       const current = new URL(callback)
       current.search = new URL(req.url, site).search
       const tokens = await oidc.authorizationCodeGrant(provider, current, {
         pkceCodeVerifier: pending.verifier, expectedState: pending.state, expectedNonce: pending.nonce, idTokenExpected: true
       })
       const subject = tokens.claims()?.sub
-      if (!subject) return reply.redirect('/?auth=failed')
+      if (!subject) {
+        log('warn', 'auth.login', { stage, outcome: 'rejected', reason: 'missing_subject' })
+        return reply.redirect(`/?auth=failed#ref=${req.id}`)
+      }
+      stage = 'userinfo'
       const profile = await oidc.fetchUserInfo(provider, tokens.access_token, subject)
       const name = profile.name || profile.preferred_username || 'Mon compte'
-      const token = accounts.signIn(subject, name, profile.email)
+      stage = 'session'
+      const { token, owner } = accounts.signIn(subject, name, profile.email)
       logout(req)
+      annotate({ actor_ref: reference(owner) })
+      log('info', 'auth.login', { outcome: 'success' })
       return reply.setCookie(sessionName, token, { ...options, maxAge: sessionSeconds }).redirect(pending.destination, 303)
-    } catch (err) {
-      console.warn('[oidc] callback failed', err instanceof oidc.ClientError ? err.code : 'identity', err instanceof Error && err.cause instanceof Response ? err.cause.status : '')
-      return reply.redirect('/?auth=failed')
+    } catch (error) {
+      const rejected = stage === 'exchange' && error instanceof oidc.ClientError
+      log(rejected ? 'warn' : 'error', 'auth.login', { stage, outcome: rejected ? 'rejected' : 'error', reason: 'oidc_failed' }, error)
+      return reply.redirect(`/?auth=failed#ref=${req.id}`)
     }
   })
 
@@ -134,17 +160,30 @@ export async function registerAuth(app: FastifyInstance, host: string) {
     const route = req.routeOptions.url
     if (route === '/mcp') {
       req.accounts = accounts
-      if (req.headers.origin && req.headers.origin !== site) return reply.code(403).send({ error: 'Origine refusée.' })
+      if (req.headers.origin && req.headers.origin !== site) {
+        annotate({ reason: 'origin_denied' })
+        return reply.code(403).send({ error: 'Origine refusée.' })
+      }
       return
     }
     if (route === '/api/health/ready' || (!route?.startsWith('/api/') && route !== '/auth/logout')) return
     const session = accounts.session(req.cookies[sessionName])
     if (route === '/api/session' && !session) return
-    if (!session) return reply.code(401).send({ error: 'Reconnectez-vous à Vulcain.' })
+    if (!session) {
+      annotate({ reason: 'session_missing' })
+      return reply.code(401).send({ error: 'Reconnectez-vous à Vulcain.' })
+    }
     const write = req.ws || !['GET', 'HEAD'].includes(req.method)
-    if ((write || req.headers.origin) && req.headers.origin !== site) return reply.code(403).send({ error: 'Origine refusée.' })
+    if ((write || req.headers.origin) && req.headers.origin !== site) {
+      annotate({ reason: 'origin_denied' })
+      return reply.code(403).send({ error: 'Origine refusée.' })
+    }
     const marker = req.headers['x-vulcain-session'] ?? (req.ws ? req.headers['sec-websocket-protocol'] : undefined)
-    if ((write || marker) && marker !== session.marker) return reply.code(401).send({ error: 'Session modifiée. Rechargez la page.' })
+    if ((write || marker) && marker !== session.marker) {
+      annotate({ reason: 'session_changed' })
+      return reply.code(401).send({ error: 'Session modifiée. Rechargez la page.' })
+    }
+    annotate({ actor_ref: reference(session.owner) })
     req.session = session
     req.accounts = accounts
     req.account = accounts.account(session.owner)
@@ -155,6 +194,7 @@ export async function registerAuth(app: FastifyInstance, host: string) {
   }))
   app.post('/auth/logout', async (req, reply) => {
     logout(req)
+    log('info', 'auth.logout', { outcome: 'success' })
     return reply.clearCookie(sessionName, options).clearCookie(flowName, options).send({ ok: true, signOut: `${issuer}/logout` })
   })
   app.get('/api/agent-keys', async req => ({ keys: accounts.keys(req.session!.owner) }))
@@ -163,10 +203,14 @@ export async function registerAuth(app: FastifyInstance, host: string) {
     if (typeof name !== 'string' || !name.trim() || name.length > 60) return reply.code(400).send({ error: 'Nom requis (60 caractères maximum).' })
     const owner = req.session!.owner
     if (accounts.keys(owner).length >= 10) return reply.code(409).send({ error: 'Révoquez une clé avant d’en créer une autre.' })
-    return accounts.issue(owner, name.trim())
+    const key = accounts.issue(owner, name.trim())
+    log('info', 'auth.key_created', { outcome: 'success', key_ref: reference(key.id) })
+    return key
   })
   app.delete('/api/agent-keys/:id', async req => {
-    accounts.revoke(req.session!.owner, (req.params as { id: string }).id)
+    const { id } = req.params as { id: string }
+    const removed = accounts.revoke(req.session!.owner, id)
+    if (removed) log('info', 'auth.key_revoked', { outcome: 'success', key_ref: reference(id) })
     return { ok: true }
   })
 }

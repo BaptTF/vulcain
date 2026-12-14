@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { searxngSearch, tavilySearch } from '../../../pi-ext/dist/providers.js'
 import { loadConfig } from '../config.js'
+import { annotate, dimension, elapsed } from '../logging.js'
 import { supportSchema, type Input, type Search, type Support } from './contract.js'
 import { gradeLevel } from './curriculum.js'
 import { fold, topics, topicFor } from './topics.js'
@@ -198,13 +199,18 @@ export async function searchSupports({ query, grade, axis, kind, web }: Input<'s
   const timeout = AbortSignal.timeout(9000)
   const fetchTimed: typeof fetch = (url, init) => fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   const params = { query, maxResults: 8 }
+  const start = performance.now()
+  annotate({ provider: dimension('provider', cfg?.provider) })
   try {
     const data = cfg?.provider === 'tavily' && apiKey
       ? await tavilySearch(apiKey, params, fetchTimed)
       : cfg?.provider === 'searxng' && baseUrl
         ? await searxngSearch(baseUrl, cfg.engines, params, fetchTimed)
         : null
-    if (!data) return { results, warning: 'Aucun moteur SearXNG ou Tavily configuré. La sélection locale reste disponible.' }
+    if (!data) {
+      annotate({ stage: 'search', reason: 'no_provider' })
+      return { results, warning: 'Aucun moteur SearXNG ou Tavily configuré. La sélection locale reste disponible.' }
+    }
     for (const item of data.results) {
       if (!item.url || results.some(s => s.url === item.url)) continue
       const row = supportSchema.safeParse({
@@ -215,7 +221,11 @@ export async function searchSupports({ query, grade, axis, kind, web }: Input<'s
       if (row.success) results.push(row.data)
     }
     return { results }
-  } catch {
+  } catch (error) {
+    signal?.throwIfAborted()
+    annotate({ stage: 'search', reason: timeout.aborted ? 'timeout' : 'search_unavailable' }, error)
     return { results, warning: 'Recherche web indisponible. Voici les résultats de la sélection locale.' }
+  } finally {
+    annotate({ search_ms: elapsed(start) })
   }
 }

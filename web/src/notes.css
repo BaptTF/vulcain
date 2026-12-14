@@ -68,7 +68,8 @@
   & .tree-context a { color: var(--soft-ink); }
   & .note-welcome { flex-direction: column; gap: 14px; text-align: center; padding: 26px; overflow: auto; }
   & .note-welcome img { width: min(230px, 80%); max-height: 25%; margin-bottom: 6px; }
-  & .note-welcome h2 { color: var(--ink); font-size: 32px; }
+  & .note-welcome h2 { color: var(--ink); font-size: 32px; max-width: 100%; overflow-wrap: anywhere; }
+  & .note-welcome a { text-decoration: none; }
   & .note-welcome p { font-size: 14px; max-width: 330px; }
   & .note-welcome .secondary { margin-top: 6px; }
   & .panel-center { background: var(--white); }
@@ -76,9 +77,11 @@
   & .tab { margin: 0; border: 0; border-radius: 8px; font-size: 13px; }
   & .tab .icon-btn { width: 18px; height: 18px; font-size: 17px; }
   & .tab.active { color: var(--green); background: var(--pale); font-weight: 550; }
-  & .note-status { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--hairline); }
+  & .note-status { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; min-height: 38px; padding: 3px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--hairline); }
   & .note-status span { display: inline-flex; align-items: center; gap: 5px; }
   & .note-status svg { color: var(--green); }
+  & .note-word { display: inline-flex; align-items: center; gap: 5px; color: var(--green); font-weight: 600; border-radius: 7px; padding: 6px; }
+  & .note-word:hover:not(:disabled) { background: var(--pale); }
   & .prose-editor .cm-scroller { font: 16px/1.8 'DM Sans Variable', system-ui, sans-serif; }
   & .prose-editor .cm-content { padding: 24px 5%; }
   & .prose-editor .cm-gutters { display: none; }
@@ -92,6 +95,7 @@
   & .md-body h2 { font-size: 1.5em; }
   & .md-body p { margin: .6em 0; }
   & .chat-header { padding: 9px; gap: 6px; }
+  & .chat-ref { color: var(--error); font-size: 12px; user-select: all; overflow-wrap: anywhere; }
   & .btn { background: var(--rail); border: 1px solid var(--outline); padding: 6px 10px; font-size: 13px; border-radius: 8px; min-height: 32px; }
   & .btn.primary { color: white; background: var(--solid); border-color: var(--solid); }
   & .btn.danger { color: var(--error); }

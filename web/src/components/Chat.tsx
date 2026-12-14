@@ -5,7 +5,13 @@ import { AuiSessionsPanel, AuiThread, AuiUsageBar, SessionDeleteProvider } from 
 import { VulcainHistoryAdapter } from './assistant-ui/vulcainHistoryAdapter'
 import { createServerThreadAdapter } from './assistant-ui/serverThreadAdapter'
 import { abortChat, getChatMessages, listChatSessions, setActiveChatSession, subscribeChatEvents } from '../api'
-import { sessionFetch } from '../identity'
+import { sessionFetch, withReference } from '../identity'
+
+const chatFetch: typeof fetch = async (input, init) => {
+  const response = await sessionFetch(input, init)
+  if (!response.ok) throw new Error(withReference('Assistant indisponible.', response.headers.get('x-request-id')))
+  return response
+}
 
 interface Props {
   ws: string
@@ -30,13 +36,14 @@ function ChatHeader({
   const activeTitle = useAuiState((s: any) => s.threadListItem?.title)
 
   const status = isRunning ? 'working' : error ? 'error' : 'ready'
+  const reference = error?.message.match(/Réf\. [a-f0-9]{16}\b/)?.[0]
   const statusLabel = isRunning ? 'en cours…' : error ? 'erreur' : 'prêt'
   const label = activeTitle ? `${activeTitle} ▾` : 'Sessions ▾'
 
   return (
     <div className="chat-header">
       <span className={`chat-status ${status}`}>{statusLabel}</span>
-      <AuiUsageBar />
+      {reference && !isRunning ? <span className="chat-ref" role="alert">{reference}</span> : <AuiUsageBar />}
       <div className="spacer" />
       <button
         ref={sessionsBtnRef}
@@ -126,7 +133,7 @@ export default function Chat({
       id: threadId,
       transport: new AssistantChatTransport({
         api: '/api/chat',
-        fetch: sessionFetch,
+        fetch: chatFetch,
         body: { workspace: ws, sessionId: threadId }
       }),
       adapters: { history }

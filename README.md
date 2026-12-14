@@ -4,8 +4,12 @@ Vulcain est un atelier de préparation de cours d’anglais pour le lycée. Le m
 
 - **Discussion** : décrivez votre projet, par exemple « Première LVB, trois séances de 50 minutes sur Ellis Island, avec un podcast final ». Précisez la classe et le groupe. Le trombone ouvre le corpus : documents anglophones, recherche web facultative, liens ou extraits personnels.
 - **Plan** : demandez une proposition dans la discussion ou activez directement le mode plan. Modifiez problématique, axes, objectifs, ordre des séances, activités et supports avant validation.
-- **Cours** : construisez puis éditez séparément la fiche professeur, la fiche élève et l’évaluation. Chaque fiche est téléchargeable en Markdown ou en PDF. « Copier dans les notes » crée un dossier indépendant, sans écraser les fichiers précédents.
-- **Notes et fichiers** (`/notes`) : note libre, séance ou fiche de lecture, recherche par nom, aperçu Markdown/Typst et assistant. « Préparer une séquence » permet de relire et de joindre un extrait sans modifier le fichier d’origine.
+- **Cours** : construisez puis éditez séparément la fiche professeur, la fiche élève et l’évaluation. Chaque fiche est téléchargeable en Word (`.docx`), PDF ou Markdown. « Copier dans les notes » crée un dossier indépendant au format choisi (Markdown ou Word), sans écraser les fichiers précédents.
+- **Notes et fichiers** (`/notes`) : note libre, séance ou fiche de lecture, recherche par nom, aperçu Markdown/Typst et assistant. « Préparer une séquence » permet de relire et de joindre un extrait sans modifier le fichier d’origine. Le bouton **Word** sous l’éditeur exporte la note Markdown en cours.
+
+**Word** télécharge la fiche affichée à partir de son dernier texte enregistré, sans appel à l’IA ni service de conversion externe. La flèche à côté propose les trois fichiers séparés dans une archive ZIP. **Cette archive contient le corrigé professeur** : pour les élèves, partagez seulement la fiche élève.
+
+Les titres, listes, liens web et tableaux restent modifiables dans Word ou LibreOffice. Vulcain n’intègre pas les images distantes dans le DOCX. Pour modifier les fiches dans Vulcain, conservez les originaux de la séquence ou des copies Markdown.
 
 Le référentiel reprend le [BO du 29 mai 2025](https://www.education.gouv.fr/bo/2025/Hebdo22/MENE2504621A) et son annexe 4 : seconde à partir de 2025–2026, première et terminale générales et technologiques à partir de 2026–2027, hors spécialité. En terminale (`terminale` ou `terminale_technologique` dans MCP), les cibles annuelles sont **B2 en LVA**, B1 en LVB et A2+ / B1 en LVC.
 
@@ -64,9 +68,52 @@ Avec le même `VULCAIN_HOME`, les mêmes chemins de workspaces et éventuellemen
 1. `list_workspaces`, `get_curriculum`, `search_supports` ; le programme est aussi disponible comme ressource `vulcain://programme/anglais`.
 2. `create_course` avec `workspace` et `brief`, puis `discuss_course` ou `update_course` pour préciser le projet. `list_courses` et `get_course` permettent de reprendre une séquence.
 3. `plan_course` ou `save_plan` pour soumettre le plan de l’agent, puis `check_course`. Préciser `engine: "guided"` pour éviter l’appel au modèle de Vulcain.
-4. Présenter le plan au professeur. Après son accord uniquement, `build_course` avec `confirmed: true` produit ou remplace les trois fiches. `edit_document` modifie une fiche. `export_documents` avec `confirmed: true` crée de nouvelles copies dans les notes.
+4. Présenter le plan au professeur. Après son accord uniquement, `build_course` avec `confirmed: true` produit ou remplace les trois fiches. `edit_document` modifie une fiche.
+5. Avec l’accord du professeur, `export_documents` avec `confirmed: true` et `format: "docx"` crée trois fichiers Word dans un nouveau dossier des notes et renvoie leurs chemins relatifs. Sans `format`, ou avec `format: "markdown"`, les copies restent en Markdown.
 
 Chaque modification exige `workspace`, `id` et la dernière `revision` renvoyée. En cas de conflit, relire `get_course` et réconcilier les modifications. Aucun outil n’accepte de chemin de fichier arbitraire, ni l’espace `__config__`.
+
+## Journaux d’exploitation
+
+Vulcain écrit un événement JSON par ligne sur **stderr** (également pour MCP stdio, où stdout est réservé au protocole). Pas de fichier de logs ni de nouvel accès aux données depuis le site. `time` est en UTC, `level` indique la gravité, `event` le type d’opération, `build` la révision courte des images CI et les durées sont en millisecondes.
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `VULCAIN_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` ou `silent`. Une valeur inconnue revient à `info`. |
+| `VULCAIN_LOG_SLOW_MS` | `2000` | Seuil positif pour `slow`. Les lectures lentes remontent même en `info`. |
+
+**Retrouver un incident.** Demander uniquement la `Réf.` affichée dans l’erreur ou l’avertissement, pas de copie du cours ni de l’URL de connexion. Cet identifiant correspond au `X-Request-Id` généré par Vulcain. Pour un flux de chat repris, la référence reste celle du tour d’origine (`turn_id`). Pour un outil MCP exécuté, lire `_meta.request_id` dans le résultat. Exemple sur les vingt dernières minutes :
+
+```bash
+kubectl -n vulcain logs deployment/vulcain --since=20m | rg -F 'REMPLACER_PAR_LA_REFERENCE'
+```
+
+Dans Loki, filtrer les lignes avant d’extraire le JSON. Les identifiants ne sont pas des labels Kubernetes.
+
+```logql
+{namespace="vulcain",container="vulcain"} |= "REMPLACER_PAR_LA_REFERENCE" | json
+{namespace="vulcain",container="vulcain"} |= "studio.action" | json | outcome="fallback"
+{namespace="vulcain",container="vulcain"} |= "chat.turn" | json | outcome="error"
+```
+
+| Question | Événements et champs |
+|---|---|
+| La connexion a-t-elle abouti ? | `auth.redirect` puis `auth.login`, même `login_id`. `stage` distingue découverte, échange, profil et session. `auth.key_created` et `auth.key_revoked` signalent les changements d’accès MCP. |
+| Pourquoi le cours est-il en mode guidé ? | `studio.action` : comparer `requested` et `engine`. `outcome=fallback` indique un repli, pas un choix explicite. `provider_status` distingue le statut du fournisseur de celui de Vulcain. `reason=invalid_json` et `invalid_schema` distinguent syntaxe et structure ; `field` et `index` (à partir de zéro) situent le problème. |
+| Où le temps est-il passé ? | Comparer `duration_ms` à `model_ms`, `search_ms`, `first_text_ms`. `studio.started` et `chat.started` sans fin associée signalent une opération à vérifier. Les compteurs `session_*_tokens` sont cumulatifs, pas une facturation par tour. |
+| Pourquoi le chat annonce-t-il une erreur avec HTTP 200 ? | `http.request` décrit le transport. `chat.turn` décrit la génération et sa persistance ; `chat.resumed` n’est pas un second tour. Après 30 s sans activité, `chat.waiting` indique le modèle ou l’outil en attente (une fois par tour). `call_ref` relie `chat.tool`, `mcp.call` et `mcp.retry`. |
+| Quel agent a fait quoi ? | `studio.action` porte `transport=http`, `mcp_http` ou `mcp_stdio`, l’action validée, les révisions et le format des copies. `key_ref` relie la création, l’utilisation et la révocation d’une clé personnelle. `mcp.request` indique les appels rejetés avant exécution. |
+| Une note a-t-elle été sauvegardée ? | Filtrer sur `file_ref` et `method=PUT` en `debug`. Un conflit de nom donne 409. Le téléchargement depuis les notes porte le format et le volume en octets, sans nom de fichier. |
+
+**Exports locaux.** La console du navigateur affiche `document.export` (niveau debug ou avertissement) pour les générations Word, ZIP, PDF et Markdown. `generated` signifie que le navigateur a reçu le fichier, pas que l’utilisateur l’a enregistré. Aucune télémétrie d’export local n’est envoyée au serveur.
+
+En `debug`, les lectures usuelles, sauvegardes automatiques, outils et réponses HTTP sont détaillés. Les sondes et fichiers statiques rapides réussis sont ignorés. Pour une lecture compacte en local, après compilation :
+
+```bash
+VULCAIN_LOG_LEVEL=debug npm start 2>&1 | jq -Rr 'fromjson? | [.time, .level, .request_id, .event, (.action // .route), .outcome, .reason, .duration_ms] | @tsv'
+```
+
+**Confidentialité.** Pas de corps, paramètres d’URL, chemins de fichiers, en-têtes, secrets, entrées/sorties d’outils ou piles d’erreur brutes. `error_site`, si disponible, ne contient que le module Vulcain, la ligne et la colonne du code exécuté. Les champs `*_ref` sont pseudonymisés avec une clé aléatoire propre au processus : ils changent au redémarrage. Traiter les logs comme des données d’exploitation privées.
 
 ## Docker
 
@@ -147,6 +194,7 @@ nix develop
 npm run lint
 npm run build
 npm run test:studio
+npm run test:logs
 npm run test:mcp
 npm run test:accounts
 npm run test:config

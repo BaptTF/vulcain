@@ -1,4 +1,4 @@
-import { connect, sessionFetch } from './identity'
+import { connect, sessionFetch, withReference } from './identity'
 
 export interface Meta {
   theme: 'dark' | 'light'
@@ -18,16 +18,21 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
     headers.set('content-type', 'application/json')
   }
   const res = await sessionFetch(url, { ...init, headers })
+  const id = res.headers.get('x-request-id')
   if (!res.ok) {
     let msg = `${res.status}`
     try {
       const body = await res.json()
       if (body?.error) msg = body.error
     } catch {}
-    throw new Error(msg)
+    throw new Error(withReference(msg, id))
   }
   const ct = res.headers.get('content-type') ?? ''
-  if (ct.includes('application/json')) return res.json() as Promise<T>
+  if (ct.includes('application/json')) {
+    const body = await res.json()
+    if (url.startsWith('/api/studio/') && typeof body?.warning === 'string') body.warning = withReference(body.warning, id)
+    return body as T
+  }
   return undefined as T
 }
 
@@ -53,7 +58,7 @@ export function downloadUrl(ws: string, path: string): string {
 
 export async function readFile(ws: string, path: string): Promise<string> {
   const r = await sessionFetch(fileUrl(ws, path))
-  if (!r.ok) throw new Error(`read failed ${r.status}`)
+  if (!r.ok) throw new Error(withReference(`read failed ${r.status}`, r.headers.get('x-request-id')))
   const ct = r.headers.get('content-type') ?? ''
   if (ct.startsWith('application/json')) {
     const body = await r.json()

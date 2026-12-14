@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws'
 import { findWorkspace, relativeToWorkspace } from './config.js'
 import { workspaceConfig } from './accounts.js'
 import { bindSocket } from './auth.js'
+import { log } from './logging.js'
 
 interface WatchEntry {
   watcher: FSWatcher
@@ -47,7 +48,7 @@ export function registerWatchApi(app: FastifyInstance): void {
         setTimeout(() => {
           const e = entries.get(key)
           if (e && e.clients.size === 0) {
-            e.watcher.close().catch(() => {})
+            e.watcher.close().catch(error => log('warn', 'watch.error', { stage: 'storage' }, error))
             entries.delete(key)
           }
         }, 30_000).unref()
@@ -81,6 +82,6 @@ function createWatcher(name: string, root: string): FSWatcher {
   w.on('unlink', p => send('unlink', p))
   w.on('addDir', p => send('addDir', p))
   w.on('unlinkDir', p => send('unlinkDir', p))
-  w.on('error', () => {})
+  w.on('error', error => log('warn', 'watch.error', { stage: 'storage' }, error))
   return w
 }

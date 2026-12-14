@@ -67,7 +67,7 @@ export function Help({ close }: { close: () => void }) {
       <h3>2. Discuter ou planifier</h3>
       <p>Échangez avec Vulcain, puis demandez un plan. Le mode plan permet de passer directement à cette étape. Ajustez les axes, l’ordre des séances et le corpus.</p>
       <h3>3. Valider et construire</h3>
-      <p>Vérifiez le programme et les sources. Après votre accord, exportez séparément les trois fiches, en PDF ou en Markdown. Les séquences restent dans votre espace.</p>
+      <p>Vérifiez le programme et les sources. Une fois le cours construit, ouvrez une fiche et téléchargez-la en Word, PDF ou Markdown. La flèche à côté de Word regroupe les trois fiches dans un fichier ZIP, corrigé professeur compris.</p>
       <h3>4. Partir de vos notes</h3>
       <p>Dans Notes et fichiers, créez une note ou importez un texte. Ouvrez-le et choisissez « Préparer une séquence » pour en joindre un extrait à l’atelier.</p>
     </div>
@@ -77,7 +77,7 @@ export function Help({ close }: { close: () => void }) {
 export function Agents({ close }: { close: () => void }) {
   return <Modal title="Connecter un agent" close={close}>
     <div className="sheet-content">
-      <p>Le serveur MCP permet de préparer les séquences et d’exporter des copies dans les notes, sans accès général aux fichiers ou à la configuration.</p>
+      <p>Le serveur MCP permet de préparer les séquences et d’exporter des copies Word ou Markdown dans les notes, sans accès général aux fichiers ou à la configuration.</p>
       {identity.user ? <AgentKeys /> : <><h3>En local · stdio</h3>
       <p>Après compilation, indiquez à votre client MCP la commande <code>node</code> et le chemin absolu vers <code>server/dist/studio/stdio.js</code>. Utilisez le même dossier <code>VULCAIN_HOME</code> que l’application.</p>
       <h3>À distance · Streamable HTTP</h3>

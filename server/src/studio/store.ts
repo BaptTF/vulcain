@@ -3,33 +3,41 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expandHome, findWorkspace, loadConfig, resolveInWorkspace, vulcainHome, type WorkspaceConfig } from '../config.js'
-import type { Copies, Course, Documents, Summary } from './contract.js'
-import { docKinds, docName, effectiveFrom, gradeName } from './curriculum.js'
+import { annotate, reference, type Fields } from '../logging.js'
+import type { Copies, Course, Documents, Input, Summary } from './contract.js'
+import { docKinds, effectiveFrom, gradeName } from './curriculum.js'
+import { copyName } from './documents.js'
+import { wordDocument } from './docx.js'
 
 export class StudioError extends Error {
-  constructor(readonly statusCode: number, message: string) {
+  constructor(readonly statusCode: number, message: string, readonly reason?: Fields['reason']) {
     super(message)
   }
 }
 
-const conflict = () => new StudioError(409, 'Cette séquence a été modifiée ailleurs. Rouvrez-la pour charger la dernière version.')
+const conflict = () => new StudioError(409, 'Cette séquence a été modifiée ailleurs. Rouvrez-la pour charger la dernière version.', 'revision_conflict')
 
 export function validateYear({ grade, year }: Course['profile']) {
   const start = effectiveFrom(grade)
   if (year < start) throw new StudioError(400, `Le programme de ${gradeName[grade].toLowerCase()} présenté ici s’applique à partir de la rentrée ${start}.`)
 }
 
-export function exportDocuments(db: CourseStore, workspace: string, course: Course): Copies {
-  if (!course.documents || course.outdated) throw new StudioError(409, 'Construisez des fiches à jour avant de les copier.')
+export function exportDocuments(db: CourseStore, workspace: string, course: Course, format: Input<'export_documents'>['format'] = 'markdown'): Copies {
+  const { documents } = course
+  if (!documents || course.outdated) throw new StudioError(409, 'Construisez des fiches à jour avant de les copier.')
   const ws = { name: workspace, root: db.root(workspace) }
   const title = course.title.replace(/[^\p{Letter}\p{Number} -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 48)
+  const copies = docKinds.map(kind => ({
+    kind, filename: copyName(kind, format === 'docx' ? 'docx' : 'md'),
+    data: format === 'docx' ? wordDocument(documents[kind], kind) : documents[kind]
+  }))
   const folder = fs.mkdtempSync(resolveInWorkspace(ws, `Cours - ${title || 'Anglais'} - `))
   const files: Documents = { teacher: '', student: '', assessment: '' }
-  for (const [i, kind] of docKinds.entries()) {
-    const filename = `${i + 1} - ${docName[kind]}.md`
-    fs.writeFileSync(path.join(folder, filename), course.documents[kind], { flag: 'wx', mode: 0o600 })
+  for (const { kind, filename, data } of copies) {
+    fs.writeFileSync(path.join(folder, filename), data, { flag: 'wx', mode: 0o600 })
     files[kind] = `${path.basename(folder)}/${filename}`
   }
+  annotate({ bytes: copies.reduce((total, copy) => total + Buffer.byteLength(copy.data), 0) })
   return { folder: path.basename(folder), files }
 }
 
@@ -75,7 +83,9 @@ export class CourseStore {
     if (!ws || ws.name === '__config__' || (config.configWorkspace && path.resolve(ws.root) === path.resolve(expandHome(config.configWorkspace)))) {
       throw new StudioError(404, 'Espace de travail introuvable.')
     }
-    return path.resolve(ws.root)
+    const root = path.resolve(ws.root)
+    annotate({ workspace_ref: reference(root) })
+    return root
   }
 
   list(workspace: string): Summary[] {
@@ -86,7 +96,10 @@ export class CourseStore {
   get({ workspace, id, revision }: { workspace: string; id: string; revision?: number }): Course {
     const row = this.db.prepare('SELECT revision, data FROM courses WHERE workspace = ? AND id = ?').get(this.root(workspace), id)
     if (!row) throw new StudioError(404, 'Séquence introuvable.')
-    if (revision !== undefined && row.revision !== revision) throw conflict()
+    if (revision !== undefined && row.revision !== revision) {
+      annotate({ revision: Number(row.revision) })
+      throw conflict()
+    }
     return JSON.parse(String(row.data))
   }
 
