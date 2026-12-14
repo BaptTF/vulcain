@@ -1,5 +1,10 @@
 # AGENTS.md
 
+## Authenticated workspace checks
+
+- After the root build, run `VULCAIN_TEST_BROWSER=1 nix develop --command npm run test:accounts` for the signed OIDC fixture, two-account isolation across HTTP, chat, WebSockets and MCP, and Chromium login/logout on desktop and mobile.
+- Pass the authenticated workspace configuration to every data operation. Global `loadConfig()` paths, global MCP tokens and Pi system tools belong to local mode only. Keep public liveness (`/healthz`) distinct from OIDC readiness (`/api/health/ready`).
+
 Guidance for AI agents and contributors working on the Vulcain codebase.
 
 ## What is Vulcain

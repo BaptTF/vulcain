@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { ChevronsUpDown, FolderPlus } from 'lucide-react'
+import { identity } from '../identity'
 import { createWorkspace, getMeta, removeWorkspace } from '../api'
 import { confirmDelete } from '../confirmDelete'
 
@@ -7,9 +9,10 @@ interface Props {
   activeWs: string
   onSelect: (name: string) => void
   onOpenFolder: () => void
+  year: string
 }
 
-export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: Props) {
+export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder, year }: Props) {
   const [workspaces, setWorkspaces] = useState<{ name: string; root?: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -36,7 +39,7 @@ export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: 
         await removeWorkspace(name)
         const meta = await getMeta()
         setWorkspaces(meta.workspaces)
-        if (name === current) onSelect('__config__')
+        if (name === current) onSelect(meta.defaultWorkspace)
       },
       {
         description: 'Le workspace sera retiré de la config. Les fichiers ne sont pas supprimés.',
@@ -57,7 +60,7 @@ export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: 
     const name = newName.trim()
     if (!name) return
     if (/[\\/:*?"<>|]/.test(name)) {
-      setError('nom de workspace invalide')
+      setError('Nom d’espace invalide')
       return
     }
     setBusy(true)
@@ -93,22 +96,24 @@ export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: 
       }}
     >
       <DropdownMenu.Trigger asChild>
-        <button className="btn" title="Changer de workspace">
-          {isConfigWs ? 'Config' : activeWs || '…'} ▾
+        <button className="workspace-choice" aria-label="Changer d’espace" title="Changer d’espace">
+          <div className="avatar">EN</div>
+          <div><b>{isConfigWs ? 'Configuration' : activeWs === 'Notes' ? 'Mon espace' : activeWs}</b><small>Anglais · {year}</small></div>
+          <ChevronsUpDown size={16} />
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="ws-menu" sideOffset={6} align="start">
+        <DropdownMenu.Content className="ws-menu" side="top" sideOffset={6} align="start">
           {workspaces.map(w => (
             <div key={w.name} className="ws-menu-row">
               <DropdownMenu.Item
                 className={`ws-menu-item${w.name === activeWs ? ' active' : ''}`}
                 onSelect={() => onSelect(w.name)}
               >
-                <span className="ws-menu-name">{w.name === '__config__' ? 'Config' : w.name}</span>
+                <span className="ws-menu-name">{w.name === '__config__' ? 'Configuration' : w.name === 'Notes' ? 'Mon espace' : w.name}</span>
                 {w.root && w.name !== '__config__' && <span className="ws-menu-path">{w.root}</span>}
               </DropdownMenu.Item>
-              {w.name !== '__config__' && (
+              {!identity.user && w.name !== '__config__' && (
                 <DropdownMenu.Item
                   className="ws-menu-remove"
                   title="Retirer de la config"
@@ -126,7 +131,9 @@ export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: 
                 className="ws-create-input"
                 autoFocus
                 value={newName}
-                placeholder="Nom du workspace"
+                placeholder="Nom de l’espace"
+                maxLength={80}
+                onKeyDownCapture={e => { if (e.key.length === 1) e.stopPropagation() }}
                 onChange={e => setNewName(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Enter') void submitCreate()
@@ -151,12 +158,12 @@ export default function WorkspaceSwitcher({ activeWs, onSelect, onOpenFolder }: 
                 startCreate()
               }}
             >
-              <span className="ws-menu-name">Nouveau workspace…</span>
+              <FolderPlus size={16} /><span className="ws-menu-name">Nouvel espace…</span>
             </DropdownMenu.Item>
           )}
-          <DropdownMenu.Item className="ws-menu-item" onSelect={() => onOpenFolder()}>
+          {!identity.user && <DropdownMenu.Item className="ws-menu-item" onSelect={() => onOpenFolder()}>
             <span className="ws-menu-name">Ouvrir un dossier…</span>
-          </DropdownMenu.Item>
+          </DropdownMenu.Item>}
           {busy && <div className="ws-menu-note">…</div>}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

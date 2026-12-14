@@ -1,0 +1,134 @@
+.studio .notes {
+  min-height: 0;
+  flex: 1;
+  height: auto;
+  padding: 8px 30px 26px;
+  font-size: 14px;
+  & .notes-head { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  & .notes-head h1 { flex: 1; font-size: 39px; padding-top: 5px; }
+  & .viewbar { display: flex; align-items: center; gap: 6px; margin: 18px 0 12px; }
+  & .pane-toggle {
+    padding: 7px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    color: var(--muted);
+    font-weight: 530;
+    font-size: 13px;
+    border-radius: 9px;
+  }
+  & .pane-toggle:hover { background: var(--hover); color: var(--green); }
+  & .pane-toggle.active { background: var(--pale); color: var(--green); }
+  & .main-panels {
+    border: 1px solid var(--hairline);
+    border-radius: 17px;
+    background: var(--white);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  & .dv-dockview { font-family: inherit; }
+  & .dockview-theme-vulcain {
+    --dv-tabs-and-actions-container-height: 36px;
+    --dv-tabs-and-actions-container-font-size: 13px;
+    --dv-tabs-and-actions-container-background-color: var(--white);
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--white);
+    --dv-activegroup-visiblepanel-tab-background-color: var(--white);
+    --dv-activegroup-visiblepanel-tab-color: var(--green);
+    --dv-activegroup-visiblepanel-tab-separator-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-separator-color: transparent;
+  }
+  & .dv-tabs-and-actions-container { border-bottom: 1px solid var(--hairline); }
+  & .dv-default-tab-content { font-weight: 570; }
+  & .dv-default-tab-action { color: var(--muted); }
+  & .panel-tree { padding: 0 10px 10px; }
+  & .tree-toolbar { border: 0; gap: 2px; padding: 8px 0; }
+  & .icon-btn { color: var(--muted); width: 29px; height: 29px; border-radius: 7px; }
+  & .icon-btn:hover { color: var(--green); }
+  & .note-search {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    padding: 7px 10px;
+    background: var(--paper);
+    color: var(--muted);
+    border-radius: 9px;
+    border: 1px solid var(--hairline);
+    margin-bottom: 12px;
+    font-size: 13px;
+  }
+  & .note-search:focus-within { border-color: var(--green); }
+  & .note-search input { width: 100%; min-width: 0; color: var(--ink); }
+  & .tree-hint { position: absolute; top: 3px; width: 100%; padding: 19px 14px; color: var(--muted); font-size: 13px; text-align: center; border: 1px dashed var(--outline); border-radius: 10px; pointer-events: none; }
+  & [data-row] { font-size: 13px; padding-right: 5px; }
+  & [data-row]:hover { background: var(--rail); }
+  & .tree-edit-input { background: var(--white); border: 1px solid var(--green); height: 25px; padding: 0 5px; }
+  & .tree-context { background: var(--white); box-shadow: var(--shadow); }
+  & .tree-context button { padding: 6px 10px; }
+  & .tree-context a { color: var(--soft-ink); }
+  & .note-welcome { flex-direction: column; gap: 14px; text-align: center; padding: 26px; overflow: auto; }
+  & .note-welcome img { width: min(230px, 80%); max-height: 25%; margin-bottom: 6px; }
+  & .note-welcome h2 { color: var(--ink); font-size: 32px; }
+  & .note-welcome p { font-size: 14px; max-width: 330px; }
+  & .note-welcome .secondary { margin-top: 6px; }
+  & .panel-center { background: var(--white); }
+  & .tabbar { height: 44px; gap: 4px; padding: 0 9px; }
+  & .tab { margin: 0; border: 0; border-radius: 8px; font-size: 13px; }
+  & .tab .icon-btn { width: 18px; height: 18px; font-size: 17px; }
+  & .tab.active { color: var(--green); background: var(--pale); font-weight: 550; }
+  & .note-status { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--hairline); }
+  & .note-status span { display: inline-flex; align-items: center; gap: 5px; }
+  & .note-status svg { color: var(--green); }
+  & .prose-editor .cm-scroller { font: 16px/1.8 'DM Sans Variable', system-ui, sans-serif; }
+  & .prose-editor .cm-content { padding: 24px 5%; }
+  & .prose-editor .cm-gutters { display: none; }
+  & .prose-editor .cm-activeLine { background: color-mix(in srgb, var(--pale) 38%, transparent); }
+  & .cm-editor.cm-focused { outline: none; }
+  & .cm-editor ::selection { background: color-mix(in srgb, var(--green) 25%, transparent); }
+  & .panel-preview:not(.panel-preview-typ) { padding: 22px; }
+  & .panel-preview .md-body { color: var(--ink); font-family: inherit; }
+  & .md-body :is(h1,h2,h3) { font-family: var(--serif); font-weight: 550; margin: .85em 0 .45em; }
+  & .md-body h1 { font-size: 1.9em; }
+  & .md-body h2 { font-size: 1.5em; }
+  & .md-body p { margin: .6em 0; }
+  & .chat-header { padding: 9px; gap: 6px; }
+  & .btn { background: var(--rail); border: 1px solid var(--outline); padding: 6px 10px; font-size: 13px; border-radius: 8px; min-height: 32px; }
+  & .btn.primary { color: white; background: var(--solid); border-color: var(--solid); }
+  & .btn.danger { color: var(--error); }
+  & .assistant-intro { display: grid; justify-items: start; gap: 9px; margin: 24px 12px; }
+  & .assistant-intro img { width: 33px; }
+  & .assistant-intro h3 { font: 550 24px/1.2 var(--serif); }
+  & .assistant-intro p { color: var(--muted); font-size: 14px; }
+  & .aui-composer { border-radius: 14px; border: 1px solid var(--outline); padding: 12px; }
+  & .aui-composer:focus-within { border-color: var(--green); }
+  & .aui-composer-input { min-height: 52px; outline: none; }
+  & .aui-user-bubble { background: var(--pale); color: var(--ink); }
+  & .mobile-book, & .mobile-book > div { height: 100%; width: 100%; min-height: 0; }
+  & .mobile-book > div[hidden] { display: none; }
+}
+
+@media (max-width: 960px) {
+  .studio .notes {
+    padding: 4px 20px 18px;
+    & .notes-head h1 { font-size: 33px; }
+    & .viewbar { margin-top: 14px; }
+    & .tree-toolbar .icon-btn { width: 36px; height: 36px; }
+    & .note-search { padding: 9px 12px; }
+    & .note-search input { font-size: 16px; }
+  }
+}
+@media (max-width: 660px) {
+  .studio .notes {
+    padding: 5px 12px 12px;
+    & .notes-head { gap: 6px; }
+    & .notes-head h1 { font-size: 28px; }
+    & .notes-head .primary, & .notes-head .secondary { min-height: 36px; font-size: 13px; padding: 0 9px; gap: 5px; }
+    & .notes-head .secondary span { display: none; }
+    & .viewbar { display: grid; grid-template-columns: repeat(4,1fr); gap: 2px; margin: 12px 0 9px; }
+    & .pane-toggle { flex-direction: column; font-size: 12px; padding: 6px 2px; gap: 3px; }
+    & .note-welcome { padding: 14px; }
+    & .note-welcome h2 { font-size: 27px; }
+    & .main-panels { border-radius: 13px; }
+    & .prose-editor .cm-content { padding: 14px 10px; }
+  }
+}

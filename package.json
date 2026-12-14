@@ -15,6 +15,7 @@
     "start": "npm run start -w server",
     "mcp": "node server/dist/studio/stdio.js",
     "test:studio": "node test/studio.mjs",
+    "test:accounts": "node test/accounts.mjs",
     "test:ui": "node scripts/test-ui.mjs",
     "bench:typst-preview": "VULCAIN_HOME=/tmp/vulcain-typst-bench VULCAIN_PORT=7398 UI_SPEC=test/ui/bench-typst-preview.mjs node scripts/test-ui.mjs",
     "bench:idle-cpu": "VULCAIN_HOME=/tmp/vulcain-idle-cpu VULCAIN_PORT=7397 UI_SPEC=test/ui/bench-idle-cpu.mjs node scripts/test-ui.mjs",

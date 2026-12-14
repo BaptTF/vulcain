@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, CircleHelp, ListChecks, LoaderCircle, Menu, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
-import { getMeta } from '../api'
+import { getMeta, setTheme, type Meta } from '../api'
+import { AccountButton } from '../Account'
+import { identity, storageKey } from '../identity'
+import WorkspaceModal from '../components/WorkspaceModal'
+import { Toaster } from 'sonner'
 import { Composer, Inspiration } from './Composer'
 import { Modal, Settings, withGrade } from './Controls'
 import { DocumentsView, Markdown } from './Documents'
@@ -17,11 +21,13 @@ import '@fontsource-variable/newsreader'
 import '@fontsource-variable/newsreader/wght-italic.css'
 import './studio.css'
 
+const Notes = lazy(() => import('../App'))
 const steps = { discussion: 'Discussion', plan: 'Plan', course: 'Cours' }
 type Step = keyof typeof steps
 type Route = { page: Page; id?: string; step: Step }
 
 function currentRoute(): Route {
+  if (location.pathname === '/notes') return { page: 'notes', step: 'discussion' }
   const [page, id, step] = location.hash.slice(1).split('/')
   if (page === 'library' || page === 'program') return { page, step: 'discussion' }
   return { page: 'atelier', id: page === 'sequence' ? id : undefined, step: step === 'plan' || step === 'course' ? step : 'discussion' }
@@ -29,18 +35,20 @@ function currentRoute(): Route {
 
 function initialProfile(workspace: string) {
   try {
-    const raw = localStorage.getItem(`vulcain.profile.${workspace}`)
+    const raw = localStorage.getItem(storageKey(`profile.${workspace}`))
     if (raw) return { ...defaultProfile(), ...JSON.parse(raw) } as Profile
   } catch {}
   return defaultProfile()
 }
 
-function Workshop({ workspace, workspaces, choose }: { workspace: string; workspaces: string[]; choose: (name: string) => void }) {
+function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
+  workspace: string; choose: (name: string, session?: string) => void; dark: boolean; toggleTheme: () => void; focusSession?: string
+}) {
   const [route, setRoute] = useState(currentRoute)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [rail, setRail] = useState(false)
-  const [dark, setDark] = useState(() => localStorage.getItem('vulcain.studio.dark') === 'true')
-  const [guided, setGuided] = useState(() => localStorage.getItem('vulcain.guided') === 'true')
+  const [folders, setFolders] = useState(false)
+  const [guided, setGuided] = useState(() => localStorage.getItem(storageKey('guided')) === 'true')
   const [selection, setSelection] = useState(() => initialProfile(workspace))
   const [detected, setDetected] = useState<Partial<Profile>>({})
   const profile = withGrade({ ...selection, ...detected }, detected.grade ?? selection.grade)
@@ -70,27 +78,35 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
   const engine = guided ? 'guided' as const : undefined
   const recent = useRef(0)
   const refresh = useCallback(async () => {
+    if (workspace === '__config__') return
     const seq = ++recent.current
     const { courses } = await studio('list_courses', { workspace })
     if (seq === recent.current) setCourses(courses)
   }, [workspace])
 
   const navigate = useCallback((next: Route, hash: string) => {
-    if (location.hash !== hash) history.pushState(null, '', hash || location.pathname)
+    const url = next.page === 'notes' ? '/notes' : `/${hash}`
+    if (location.pathname + location.hash !== url) history.pushState(null, '', url)
     setRoute(next)
     setOverlay(null)
     setRail(false)
-    setMessage('')
-    setDetected({})
-    setPlanMode(false)
+    if (next.page !== 'notes') {
+      setMessage('')
+      setDetected({})
+      setPlanMode(false)
+    }
     setError('')
     setWarning('')
   }, [])
   const go = (target: Page) => {
     if (busy) return
+    if (target !== 'notes' && workspace === '__config__') {
+      location.assign(target === 'atelier' ? '/' : `/#${target}`)
+      return
+    }
     if (target === 'program') setProfile(active)
     navigate({ page: target, step: 'discussion' }, target === 'atelier' ? '' : `#${target}`)
-    setAttachments([])
+    if (target !== 'notes') setAttachments([])
     if (target === 'atelier') setProfile(initialProfile(workspace))
   }
   const show = (courseId: string, target: Step) => navigate({ page: 'atelier', id: courseId, step: target }, `#sequence/${courseId}/${target}`)
@@ -243,7 +259,9 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
   return (
     <div className={`studio ${rail ? 'rail-toggled' : ''}`} data-appearance={dark ? 'night' : 'day'}>
       <button className="drawer-backdrop" aria-label="Fermer le menu" onClick={() => setRail(false)} />
-      <Sidebar {...{ workspace, workspaces, choose, page, open, modal }} courseId={id} profile={active}
+      <Toaster theme={dark ? 'dark' : 'light'} position="bottom-right" richColors closeButton />
+      <Sidebar {...{ workspace, page, open, modal }} choose={name => { setRail(false); choose(name) }}
+        onOpenFolder={() => setFolders(true)} courseId={id} profile={active}
         navigate={go} library={courses} toggle={() => setRail(!rail)} />
       <main className="studio-main">
         <header className="studio-topbar">
@@ -251,17 +269,15 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
           <div className="crumb">
             <button onClick={() => go('atelier')}>Atelier</button>
             <ChevronRight size={15} />
-            <span>{page === 'library' ? 'Mes séquences' : page === 'program' ? 'Programme' : course?.title ?? 'Nouvelle séquence'}</span>
+            <span>{page === 'notes' ? 'Notes et fichiers' : page === 'library' ? 'Mes séquences' : page === 'program' ? 'Programme' : course?.title ?? 'Nouvelle séquence'}</span>
           </div>
           <div className="top-tools">
-            <button className="course-settings" onClick={() => modal('settings')} aria-label="Configurer la classe">
+            {page !== 'notes' && <button className="course-settings" onClick={() => modal('settings')} aria-label="Configurer la classe">
               <SlidersHorizontal size={16} />{active.minutes} min<span> par séance</span>
-            </button>
-            <button className="icon-button" onClick={() => {
-              localStorage.setItem('vulcain.studio.dark', String(!dark))
-              setDark(!dark)
-            }} aria-label={dark ? 'Thème clair' : 'Thème sombre'} title={dark ? 'Thème clair' : 'Thème sombre'}>{dark ? <Sun /> : <Moon />}</button>
-            <button className="icon-button" aria-label="Guide de l’atelier" onClick={() => modal('help')} title="Guide de l’atelier"><CircleHelp /></button>
+            </button>}
+            <button className="icon-button" onClick={toggleTheme} aria-label={dark ? 'Thème clair' : 'Thème sombre'} title={dark ? 'Thème clair' : 'Thème sombre'}>{dark ? <Sun /> : <Moon />}</button>
+            <button className="icon-button help-button" aria-label="Guide de l’atelier" onClick={() => modal('help')} title="Guide de l’atelier"><CircleHelp /></button>
+            <AccountButton agents={() => modal('mcp')} />
           </div>
         </header>
         {course && <div className="step-bar">
@@ -279,7 +295,14 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
           {notification}<button className="icon-button" aria-label="Masquer" onClick={() => { setError(''); setWarning('') }}><X /></button>
         </div>}
         {busy && <div className="status-line working" role="status"><LoaderCircle className="spin" size={17} />{busy}<button className="ghost" onClick={() => action.current?.abort()}>Arrêter</button></div>}
-        <div className="studio-scroll" ref={scroll}>
+        {page === 'notes' ? <Suspense fallback={<div className="loading"><LoaderCircle className="spin" /></div>}>
+          <Notes workspace={workspace} theme={dark ? 'dark' : 'light'} choose={choose} focusSession={focusSession} prepare={support => {
+            go('atelier')
+            setAttachments([support])
+            setMessage(`Prépare une séquence à partir de « ${support.title} ». `)
+            requestAnimationFrame(() => input.current?.focus())
+          }} />
+        </Suspense> : <div className="studio-scroll" ref={scroll}>
           {page === 'atelier' && !id && <div className="home-wrap">
             <div className="home">
               <img className="mast-art" src="/art/desk.svg" alt="" />
@@ -318,7 +341,7 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
           {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} />}
           {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course}
             save={(kind, text, revision) => run('Enregistrement…', signal => studio('edit_document', { workspace, id: course.id, revision, kind, text }, signal))} />}
-        </div>
+        </div>}
         {course && step === 'discussion' && <div className="thread-foot">{composer}</div>}
       </main>
       {overlay === 'sources' && <Supports initial={course?.supports ?? attachments} profile={active} close={close}
@@ -334,11 +357,11 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
         onSave={values => {
           close()
           setGuided(values.guided)
-          localStorage.setItem('vulcain.guided', String(values.guided))
+          localStorage.setItem(storageKey('guided'), String(values.guided))
           if (course) void update({ title: values.title, profile: values.profile })
           else {
             setProfile(values.profile)
-            localStorage.setItem(`vulcain.profile.${workspace}`, JSON.stringify(values.profile))
+            localStorage.setItem(storageKey(`profile.${workspace}`), JSON.stringify(values.profile))
           }
         }} />}
       {overlay === 'edit' && course && <PlanEditor course={course} close={close} error={error} busy={!!busy} save={plan => {
@@ -357,27 +380,42 @@ function Workshop({ workspace, workspaces, choose }: { workspace: string; worksp
       </Modal>}
       {overlay === 'help' && <Help close={close} />}
       {overlay === 'mcp' && <Agents close={close} />}
+      {!identity.user && <WorkspaceModal open={folders} onSelect={choose} onClose={() => setFolders(false)} />}
     </div>
   )
 }
 
 export default function Studio() {
   const [workspace, setWorkspace] = useState('')
-  const [workspaces, setWorkspaces] = useState<string[]>([])
+  const [dark, setDark] = useState(false)
+  const [focusSession, setFocusSession] = useState<string>()
   const [error, setError] = useState('')
   useEffect(() => {
-    getMeta().then(data => {
-      const names = data.workspaces.map(w => w.name).filter(w => w !== '__config__')
-      const stored = localStorage.getItem('vulcain.ws')
-      setWorkspaces(names)
-      if (names.length) setWorkspace(stored && names.includes(stored) ? stored : names[0])
-      else setError('Ajoutez un espace de travail pour démarrer.')
+    getMeta().then((data: Meta) => {
+      const names = data.workspaces.map(w => w.name).filter(w => w !== '__config__' || location.pathname === '/notes')
+      const stored = localStorage.getItem(storageKey('ws'))
+      const selected = stored && names.includes(stored) ? stored : names[0]
+      setDark(identity.user ? data.theme === 'dark' : localStorage.getItem(storageKey('studio.dark')) === 'true')
+      if (selected) {
+        setWorkspace(selected)
+        localStorage.setItem(storageKey('ws'), selected)
+      } else setError('Ajoutez un espace de travail pour démarrer.')
     }).catch(e => setError(errorMessage(e)))
   }, [])
+  useEffect(() => {
+    document.documentElement.dataset.appearance = dark ? 'night' : 'day'
+  }, [dark])
   if (!workspace) return <div className="loading">{error ? <p>{error} <a href="/notes">Ouvrir les notes</a></p> : <LoaderCircle className="spin" />}</div>
-  return <Workshop key={workspace} workspace={workspace} workspaces={workspaces} choose={name => {
-    history.pushState(null, '', location.pathname)
-    localStorage.setItem('vulcain.ws', name)
+  return <Workshop key={workspace} workspace={workspace} dark={dark} toggleTheme={() => {
+    if (identity.user) void setTheme(dark ? 'light' : 'dark').catch(() => setDark(dark))
+    else localStorage.setItem(storageKey('studio.dark'), String(!dark))
+    setDark(!dark)
+  }} focusSession={focusSession} choose={(name, session) => {
+    if (name === workspace) return
+    const path = location.pathname === '/notes' || name === '__config__' ? '/notes' : '/'
+    history.replaceState(null, '', path)
+    localStorage.setItem(storageKey('ws'), name)
+    setFocusSession(session)
     setWorkspace(name)
   }} />
 }

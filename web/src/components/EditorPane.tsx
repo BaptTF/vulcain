@@ -24,6 +24,7 @@ import { json } from '@codemirror/lang-json'
 import { tags as t } from '@lezer/highlight'
 import { indentWithTab } from '@codemirror/commands'
 import { toast } from 'sonner'
+import { BookOpen, Check, Plus } from 'lucide-react'
 import { subscribeWatch } from '../watch-client'
 import * as api from '../api'
 import { NativePdfFrame } from './PdfViewer'
@@ -35,6 +36,7 @@ export interface Tab {
 
 interface Props {
   ws: string
+  create: () => void
   tabs: Tab[]
   activePath: string | null
   onActivate: (path: string) => void
@@ -88,7 +90,8 @@ const TypstLang = StreamLanguage.define({
 })
 
 function langExtensions(path: string): Extension[] {
-  if (/\.md$/i.test(path)) return [markdown({ base: markdownLanguage, codeLanguages })]
+  if (/\.md$/i.test(path)) return [EditorView.lineWrapping, markdown({ base: markdownLanguage, codeLanguages })]
+  if (/\.txt$/i.test(path)) return [EditorView.lineWrapping]
   if (/\.json$/i.test(path)) return [json()]
   if (/\.typ$/i.test(path)) return [TypstLang]
   return []
@@ -116,6 +119,7 @@ const SAVE_GUARD_WINDOW = 400
 
 export default function EditorPane({
   ws,
+  create,
   tabs,
   activePath,
   onActivate,
@@ -139,7 +143,7 @@ export default function EditorPane({
       try {
         await api.writeFile(ws, path, content)
         saveGuardRef.current[path] = Date.now()
-        setDirty(d => (d[path] ? { ...d, [path]: false } : d))
+        if (contentsRef.current[path] === content) setDirty(d => (d[path] ? { ...d, [path]: false } : d))
       } catch (e: any) {
         toast.error('Sauvegarde impossible', { description: e.message })
       }
@@ -162,6 +166,7 @@ export default function EditorPane({
   useEffect(() => {
     if (flushRef) flushRef.current = flush
     return () => {
+      flush()
       if (flushRef) flushRef.current = null
     }
   }, [flush, flushRef])
@@ -266,7 +271,7 @@ export default function EditorPane({
 
   return (
     <>
-      <div className="tabbar">
+      {!!tabs.length && <div className="tabbar">
         {tabs.map(t => (
           <div
             key={t.path}
@@ -278,6 +283,7 @@ export default function EditorPane({
             <span>{t.path.split('/').pop()}</span>
             <button
               className="icon-btn"
+              aria-label={`Fermer ${t.path}`}
               onClick={e => {
                 e.stopPropagation()
                 handleClose(t.path)
@@ -287,9 +293,14 @@ export default function EditorPane({
             </button>
           </div>
         ))}
-      </div>
+      </div>}
       {!activePath ? (
-        <div className="empty-state">Ouvrez un fichier dans l'arbre à gauche</div>
+        <div className="empty-state note-welcome">
+          <img src="/art/desk.svg" alt="" />
+          <h2>Une idée à garder ?</h2>
+          <p>Ouvrez un fichier ou partez d’une page blanche, d’un plan de séance ou d’une fiche de lecture.</p>
+          <button className="secondary" onClick={create}><Plus />Créer une note</button>
+        </div>
       ) : IMAGE_EXT.test(activePath) ? (
         <div className="editor-area" style={{ alignItems: 'center', justifyContent: 'center', display: 'flex' }}>
           <img src={api.fileUrl(ws, activePath)} style={{ maxWidth: '90%', maxHeight: '90%' }} alt={activePath} />
@@ -299,7 +310,7 @@ export default function EditorPane({
           <NativePdfFrame src={api.fileUrl(ws, activePath)} title={activePath} />
         </div>
       ) : (
-        <div className="editor-area">
+        <><div className={`editor-area${/\.(md|txt)$/i.test(activePath) ? ' prose-editor' : ''}`}>
           <div className="editor-half">
             <div className="cm-editor-host">
               <CodeEditor
@@ -312,6 +323,10 @@ export default function EditorPane({
             </div>
           </div>
         </div>
+        <div className="note-status">
+          <span>{content.trim() ? content.trim().split(/\s+/).length : 0} mots</span>
+          {dirty[activePath] ? 'Modifications en cours' : contents[activePath] !== undefined && <span><Check size={14} />Enregistré</span>}
+        </div></>
       )}
     </>
   )
@@ -331,7 +346,7 @@ export function PreviewPane({
   if (!path || (!isMd && !isTyp)) {
     return (
       <div className="panel-preview" data-testid="preview">
-        <div className="empty-state">Ouvrez un fichier markdown ou Typst pour la preview</div>
+        <div className="empty-state note-welcome"><BookOpen size={26} /><p>Ouvrez une note Markdown ou Typst pour afficher sa mise en page.</p></div>
       </div>
     )
   }

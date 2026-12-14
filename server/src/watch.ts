@@ -2,7 +2,9 @@ import path from 'node:path'
 import { watch, type FSWatcher } from 'chokidar'
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
-import { findWorkspace, loadConfig, relativeToWorkspace } from './config.js'
+import { findWorkspace, relativeToWorkspace } from './config.js'
+import { workspaceConfig } from './accounts.js'
+import { bindSocket } from './auth.js'
 
 interface WatchEntry {
   watcher: FSWatcher
@@ -11,10 +13,6 @@ interface WatchEntry {
 
 const entries = new Map<string, WatchEntry>()
 
-function keyFor(name: string): string {
-  return name
-}
-
 export function broadcastFsEvent(workspace: string, event: string, absPath: string): void {
   void workspace
   void event
@@ -22,15 +20,20 @@ export function broadcastFsEvent(workspace: string, event: string, absPath: stri
 }
 
 export function registerWatchApi(app: FastifyInstance): void {
+  app.addHook('onClose', async () => {
+    await Promise.all([...entries.values()].map(entry => entry.watcher.close()))
+    entries.clear()
+  })
   app.get('/api/watch', { websocket: true }, (sock, req) => {
     const q = req.query as { ws?: string }
-    const cfg = loadConfig()
+    const cfg = workspaceConfig(req)
     const ws = findWorkspace(cfg, q.ws ?? '')
     if (!ws) {
       sock.close(4004, 'unknown workspace')
       return
     }
-    const key = keyFor(ws.name)
+    bindSocket(req, sock)
+    const key = ws.root
     let entry = entries.get(key)
     if (!entry) {
       entry = { watcher: createWatcher(ws.name, ws.root), clients: new Set() }
@@ -56,14 +59,15 @@ export function registerWatchApi(app: FastifyInstance): void {
 function createWatcher(name: string, root: string): FSWatcher {
   const w = watch(root, {
     ignoreInitial: true,
+    followSymlinks: false,
     depth: 14,
     ignored: (p: string) => {
       const parts = p.split(path.sep)
-      return parts.includes('node_modules') || parts.includes('.git')
+      return parts.includes('node_modules') || parts.includes('.git') || parts.includes('.sessions')
     }
   })
   const send = (event: string, p: string) => {
-    const entry = entries.get(keyFor(name))
+    const entry = entries.get(root)
     if (!entry || entry.clients.size === 0) return
     const rel = relativeToWorkspace({ name, root }, p)
     if (!rel || rel.startsWith('..')) return

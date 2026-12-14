@@ -4,6 +4,7 @@ import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
 import { docKinds, docName, errorMessage, ref, studio, type Copies, type Course, type DocKind } from './api'
 import { Modal } from './Controls'
+import { storageKey } from '../identity'
 
 const md = new MarkdownIt({ html: false, breaks: true }).disable('image')
 md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
@@ -126,8 +127,8 @@ export function DocumentsView({ workspace, course, save }: {
       </div>
       {copies && <p className="status-line">Copies enregistrées dans « {copies.folder} ».
         <a href="/notes" onClick={() => {
-          localStorage.setItem('vulcain.ws', workspace)
-          sessionStorage.setItem('vulcain.openCopy', copies.files[kind])
+          localStorage.setItem(storageKey('ws'), workspace)
+          sessionStorage.setItem(storageKey(`openCopy.${workspace}`), copies.files[kind])
         }}>Ouvrir dans les notes</a></p>}
       {error && !draft && <p role="alert" className="form-error">{error}</p>}
       <article className="document-body" lang={kind === 'student' ? 'en' : 'fr'}><Markdown text={text} /></article>

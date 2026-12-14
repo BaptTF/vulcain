@@ -299,6 +299,10 @@ export function AuiThread({
       <ThreadPrimitive.Root className="aui-thread">
         <div className="aui-viewport" ref={scrollerRef}>
           <div className="aui-messages" ref={contentRef}>
+            {!turns.length && <div className="assistant-intro">
+              <img src="/art/vulcain.svg" alt="" /><h3>Un coup de main ?</h3>
+              <p>Collez un extrait. Je peux simplifier le texte pour un niveau B1, proposer des questions ou préparer une activité orale.</p>
+            </div>}
             <div style={{ paddingTop, paddingBottom }}>
               {items.map(item => (
                 <div
@@ -415,7 +419,7 @@ function AuiComposer({ ws }: { ws: string }): ReactNode {
       <ComposerPrimitive.Input asChild autoFocus={false}>
         <textarea
           className="aui-composer-input"
-          placeholder="Écrivez à l'agent… (Entrée pour envoyer)"
+          placeholder="Écrire à l’assistant…"
           rows={2}
         />
       </ComposerPrimitive.Input>

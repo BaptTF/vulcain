@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { inputs, type Action } from './contract.js'
 import { curriculum, defaultProfile, grades } from './curriculum.js'
 import type { StudioService } from './service.js'
@@ -52,23 +52,24 @@ export function createMcp(service: StudioService) {
 
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
-export function registerMcp(app: FastifyInstance, service: StudioService) {
+export function registerMcp(app: FastifyInstance, service: (req: FastifyRequest) => StudioService) {
   app.route({
     method: ['POST', 'GET', 'DELETE'], url: '/mcp', bodyLimit: 1024 * 1024,
     async onRequest(req, reply) {
       const token = process.env.VULCAIN_MCP_TOKEN?.trim()
-      if (!token) return reply.code(404).send({ error: 'MCP HTTP désactivé.' })
+      if (!req.accounts && !token) return reply.code(404).send({ error: 'MCP HTTP désactivé.' })
       const origin = req.headers.origin
       if (origin && ![`https://${req.headers.host}`, `http://${req.headers.host}`].includes(origin)) {
         return reply.code(403).send({ error: 'Origine refusée.' })
       }
-      if (!timingSafeEqual(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) {
+      if (req.accounts) req.account = req.accounts.byKey(req.headers.authorization?.match(/^Bearer (vul_[\w-]+)$/i)?.[1])
+      if (req.accounts ? !req.account : !timingSafeEqual(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) {
         return reply.header('www-authenticate', 'Bearer').code(401).send({ error: 'Authentification requise.' })
       }
       if (req.method !== 'POST') return reply.header('allow', 'POST').code(405).send()
     },
     async handler(req, reply) {
-      const server = createMcp(service)
+      const server = createMcp(service(req))
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await server.connect(transport)
       reply.hijack()

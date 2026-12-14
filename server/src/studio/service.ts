@@ -1,4 +1,3 @@
-import { loadConfig } from '../config.js'
 import { develop, discuss, propose } from './assistant.js'
 import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema } from './contract.js'
 import { curriculum, preparedAxes } from './curriculum.js'
@@ -53,7 +52,7 @@ type Handlers = {
 
 export function studioService(db: CourseStore) {
   const handlers: Handlers = {
-    list_workspaces: () => ({ workspaces: loadConfig().workspaces.map(w => w.name).filter(name => name !== '__config__') }),
+    list_workspaces: () => ({ workspaces: db.workspaces() }),
     get_curriculum: ({ profile, workspace }) => programme(db, completeProfile(profile), workspace),
     search_supports: searchSupports,
     list_courses: ({ workspace }) => ({ courses: db.list(workspace) }),
@@ -114,7 +113,7 @@ export function studioService(db: CourseStore) {
       const pack = documents(course, course.plan, value)
       return { ...db.save(args.workspace, course, { documents: pack, outdated: false }), ...info }
     },
-    export_documents: args => exportDocuments(args.workspace, db.get(args)),
+    export_documents: args => exportDocuments(db, args.workspace, db.get(args)),
     edit_document(args) {
       const course = db.get(args)
       if (!course.documents) throw new StudioError(409, 'Construisez les documents avant de les modifier.')

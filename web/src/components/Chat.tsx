@@ -5,6 +5,7 @@ import { AuiSessionsPanel, AuiThread, AuiUsageBar, SessionDeleteProvider } from 
 import { VulcainHistoryAdapter } from './assistant-ui/vulcainHistoryAdapter'
 import { createServerThreadAdapter } from './assistant-ui/serverThreadAdapter'
 import { abortChat, getChatMessages, listChatSessions, setActiveChatSession, subscribeChatEvents } from '../api'
+import { sessionFetch } from '../identity'
 
 interface Props {
   ws: string
@@ -125,6 +126,7 @@ export default function Chat({
       id: threadId,
       transport: new AssistantChatTransport({
         api: '/api/chat',
+        fetch: sessionFetch,
         body: { workspace: ws, sessionId: threadId }
       }),
       adapters: { history }

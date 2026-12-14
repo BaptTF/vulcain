@@ -1,8 +1,11 @@
-import { createAgentSession, ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent'
-import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
+import { createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
+import type { AgentSession, AgentSessionEvent, ResourceLoader } from '@earendil-works/pi-coding-agent'
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai'
 import fs from 'node:fs'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { WebSocket } from 'ws'
+import { workspaceConfig } from './accounts.js'
+import { bindSocket } from './auth.js'
 import { findWorkspace, loadConfig, type ResolvedWorkspace, type VulcainConfig } from './config.js'
 import { McpRegistry } from './mcp.js'
 import { syncPiModels } from './pisync.js'
@@ -78,7 +81,7 @@ export interface ChatSession {
 }
 
 export interface ChatBackend {
-  createSession(cwd: string, threadId?: string, wsName?: string): Promise<ChatSession>
+  createSession(cwd: string, threadId?: string, wsName?: string, personal?: boolean): Promise<ChatSession>
   listSessions?(wsName: string, cwd: string): Promise<ChatSessionInfo[]>
   /** Drop the cached model catalog so the next session reads models.json again. */
   refreshModels?(): void
@@ -243,6 +246,23 @@ class PiChatSession implements ChatSession {
   }
 }
 
+function personalResources(): ResourceLoader {
+  const runtime = createExtensionRuntime()
+  return {
+    getExtensions: () => ({ extensions: [], errors: [], runtime }),
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getThemes: () => ({ themes: [], diagnostics: [] }),
+    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getSystemPrompt: () => 'Tu aides un professeur d’anglais à préparer et améliorer ses notes. Réponds dans la langue de la demande. Propose un texte prêt à copier. Tu ne peux ni ouvrir ni modifier les fichiers. Ne demande pas de données personnelles sur les élèves. Cite les sources de tes recherches.',
+    getSystemPromptSource: () => undefined,
+    getAppendSystemPrompt: () => [],
+    getAppendSystemPromptSources: () => [],
+    extendResources: () => {},
+    reload: async () => {}
+  }
+}
+
 export class PiChatBackend implements ChatBackend {
   private modelRuntime: ModelRuntime | null = null
   private modelRuntimePromise: Promise<ModelRuntime> | null = null
@@ -270,7 +290,7 @@ export class PiChatBackend implements ChatBackend {
     return this.modelRuntimePromise
   }
 
-  async createSession(cwd: string, threadId?: string): Promise<ChatSession> {
+  async createSession(cwd: string, threadId?: string, _wsName?: string, personal = false): Promise<ChatSession> {
     const modelRuntime = await this.getModelRuntime()
     let sessionManager: SessionManager | undefined
     if (threadId) {
@@ -283,11 +303,21 @@ export class PiChatBackend implements ChatBackend {
         sessionManager = SessionManager.create(cwd, dir)
       }
     }
-    const mcpTools = await this.mcpRegistry.getTools(loadConfig().tools?.mcpServers)
+    const config = loadConfig()
+    const provider = config.llm?.provider
+    const modelId = Array.isArray(provider?.models) && provider.models[0]?.id
+    const model = personal && modelId ? modelRuntime.getModel(String(provider?.name ?? 'custom'), modelId) : undefined
+    if (personal && !model) throw new Error('Aucun modèle configuré.')
+    const mcpTools = await this.mcpRegistry.getTools(config.tools?.mcpServers)
+    const customTools = personal ? mcpTools.filter(t => t.name === 'brave-brave_web_search') : mcpTools
     const { session, modelFallbackMessage } = await createAgentSession({
       cwd,
       modelRuntime,
-      ...(mcpTools.length > 0 ? { customTools: mcpTools } : {}),
+      ...(personal ? {
+        model, settingsManager: SettingsManager.inMemory(), resourceLoader: personalResources(),
+        tools: customTools.map(t => t.name), sessionManager: sessionManager ?? SessionManager.inMemory(cwd)
+      } : {}),
+      ...(customTools.length > 0 ? { customTools } : {}),
       ...(sessionManager ? { sessionManager } : {})
     })
     if (modelFallbackMessage) console.log(`[vulcain] ${modelFallbackMessage}`)
@@ -413,13 +443,13 @@ class FakeChatBackend implements ChatBackend {
 
   async createSession(cwd: string, threadId?: string): Promise<ChatSession> {
     let state: FakeState
+    const key = this.threadKey(cwd, threadId)
     if (threadId) {
-      state = this.threads.get(threadId) ?? { created: this.threads.size + 1, promptCount: 0 }
-      this.threads.set(threadId, state)
+      state = this.threads.get(key) ?? { created: this.threads.size + 1, promptCount: 0 }
+      this.threads.set(key, state)
     } else {
       state = { created: this.sessions.size + 1, promptCount: 0 }
     }
-    const key = this.threadKey(cwd, threadId)
     const existing = this.sessions.get(key)
     if (existing) {
       existing.dispose()
@@ -677,7 +707,7 @@ async function streamLiveToReply(
         if (!finished) finish(aborting.has(key) ? 'aborted' : 'completed')
       } catch (err) {
         if (finished) return
-        const message = err instanceof Error ? err.message : String(err)
+        const message = reply.request.account ? 'L’assistant n’a pas pu répondre.' : err instanceof Error ? err.message : String(err)
         if (aborting.has(key)) {
           finish('aborted')
         } else {
@@ -689,7 +719,7 @@ async function streamLiveToReply(
         live.listeners.delete(handle)
       }
     },
-    onError: (err: unknown) => (err instanceof Error ? err.message : String(err))
+    onError: (err: unknown) => reply.request.account ? 'Réponse interrompue.' : err instanceof Error ? err.message : String(err)
   })
 
   reply.hijack()
@@ -724,9 +754,9 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
   }
   const liveTurns = new Map<string, LiveTurn>()
   const aborting = new Set<string>()
-  const eventClients = new Set<{ send: (data: string) => void; readyState: number; OPEN: number; on: (ev: string, fn: () => void) => void }>()
+  const eventClients = new Map<WebSocket, FastifyRequest>()
 
-  const sessionKey = (wsName: string, threadId: string | undefined): string => `${wsName}:${threadId ?? ''}`
+  const sessionKey = (ws: ResolvedWorkspace, threadId?: string): string => `${ws.root}\0${threadId ?? ''}`
 
   const dropSession = (key: string): void => {
     liveTurns.delete(key)
@@ -736,10 +766,12 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     sessions.delete(key)
   }
 
-  const broadcastDone = (event: ChatDoneEvent): void => {
+  const broadcastDone = (ws: ResolvedWorkspace, event: ChatDoneEvent): void => {
     const payload = JSON.stringify(event)
-    for (const client of eventClients) {
-      if (client.readyState === client.OPEN) client.send(payload)
+    for (const [client, request] of eventClients) {
+      if (client.readyState !== client.OPEN) continue
+      const config = request.session ? request.accounts!.account(request.session.owner) : loadConfig()
+      if (findWorkspace(config, ws.name)?.root === ws.root) client.send(payload)
     }
   }
 
@@ -747,7 +779,7 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     if (!sessionId) return
     try {
       const meta = await withSessionLock(ws.root, sessionId, () => persistCompletedTurn(ws.root, sessionId, turn))
-      broadcastDone({ type: 'session-done', workspace: ws.name, sessionId, title: meta.title })
+      broadcastDone(ws, { type: 'session-done', workspace: ws.name, sessionId, title: meta.title })
     } catch (err) {
       if (err instanceof SessionIdError) return
       console.error('[chat] persist turn failed', err)
@@ -756,14 +788,14 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
 
   async function getSession(ws: ResolvedWorkspace, threadId: string | undefined, reset: boolean): Promise<ChatSession> {
     applyModelConfig(loadConfig())
-    const key = sessionKey(ws.name, threadId)
+    const key = sessionKey(ws, threadId)
     let entry = sessions.get(key)
     if (entry && (reset || (entry.generation !== modelsGeneration && !entry.chat.isStreaming))) {
       dropSession(key)
       entry = undefined
     }
     if (!entry) {
-      const chat = await active.createSession(ws.root, threadId, ws.name)
+      const chat = await active.createSession(ws.root, threadId, ws.name, ws.private)
       entry = { chat, lastUsed: Date.now(), generation: modelsGeneration }
       sessions.set(key, entry)
     }
@@ -781,9 +813,13 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     }
   }, SESSION_SWEEP_MS)
   sweep.unref()
+  app.addHook('onClose', async () => {
+    clearInterval(sweep)
+    for (const key of sessions.keys()) dropSession(key)
+  })
 
   app.post('/api/chat', async (request: FastifyRequest<{ Body: ChatRequestBody }>, reply) => {
-    const cfg = loadConfig()
+    const cfg = workspaceConfig(request)
     const ws = findWorkspace(cfg, request.body?.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
@@ -797,14 +833,14 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     }
 
     const threadId = request.body?.sessionId
-    const key = sessionKey(ws.name, threadId)
+    const key = sessionKey(ws, threadId)
     const reset = Boolean(request.body?.reset)
 
     let session: ChatSession
     try {
       session = await getSession(ws, threadId, reset)
     } catch (err) {
-      reply.code(500).send({ error: err instanceof Error ? err.message : String(err) })
+      reply.code(500).send({ error: ws.private ? 'Assistant indisponible.' : err instanceof Error ? err.message : String(err) })
       return
     }
 
@@ -862,29 +898,29 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
 
   app.post('/api/chat/reset', async (request, reply) => {
     const body = (request.body as { workspace?: string; sessionId?: string } | undefined) ?? {}
-    const cfg = loadConfig()
+    const cfg = workspaceConfig(request)
     const ws = findWorkspace(cfg, body.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
     }
-    const entry = sessions.get(sessionKey(ws.name, body.sessionId))
+    const entry = sessions.get(sessionKey(ws, body.sessionId))
     if (entry) {
       entry.chat.dispose()
-      sessions.delete(sessionKey(ws.name, body.sessionId))
+      sessions.delete(sessionKey(ws, body.sessionId))
     }
     reply.send({ ok: true })
   })
 
   app.post('/api/chat/abort', async (request, reply) => {
     const body = (request.body as { workspace?: string; sessionId?: string } | undefined) ?? {}
-    const ws = findWorkspace(loadConfig(), body.workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), body.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
     }
-    const key = sessionKey(ws.name, body.sessionId)
-    const prefix = `${ws.name}:`
+    const key = sessionKey(ws, body.sessionId)
+    const prefix = sessionKey(ws)
     const keys = new Set<string>([key])
     for (const [k, e] of sessions) {
       if (k.startsWith(prefix) && e.chat.isStreaming) keys.add(k)
@@ -903,33 +939,30 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     reply.send({ ok: true })
   })
 
-  app.get('/api/chat/events', { websocket: true }, (sock: { send: (data: string) => void; readyState: number; OPEN: number; on: (ev: string, fn: () => void) => void }) => {
-    eventClients.add(sock)
+  app.get('/api/chat/events', { websocket: true }, (sock, req) => {
+    bindSocket(req, sock)
+    eventClients.set(sock, req)
     sock.on('close', () => eventClients.delete(sock))
   })
 
   app.get('/api/chat/sessions', async (request, reply) => {
-    const ws = findWorkspace(loadConfig(), (request.query as { workspace?: string }).workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), (request.query as { workspace?: string }).workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
     }
-    try {
-      const list = listStoredSessions(ws.root).map(meta => ({
-        id: meta.id,
-        title: meta.title,
-        modified: meta.modified,
-        messageCount: meta.messageCount
-      }))
-      reply.send({ sessions: list, activeId: readActive(ws.root) ?? null })
-    } catch (err) {
-      reply.code(500).send({ error: err instanceof Error ? err.message : String(err) })
-    }
+    const list = listStoredSessions(ws.root).map(meta => ({
+      id: meta.id,
+      title: meta.title,
+      modified: meta.modified,
+      messageCount: meta.messageCount
+    }))
+    reply.send({ sessions: list, activeId: readActive(ws.root) ?? null })
   })
 
   app.put('/api/chat/active', async (request, reply) => {
     const body = (request.body as { workspace?: string; sessionId?: string | null } | undefined) ?? {}
-    const ws = findWorkspace(loadConfig(), body.workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), body.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
@@ -938,15 +971,15 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
       writeActive(ws.root, body.sessionId ?? null)
       reply.send({ ok: true, activeId: readActive(ws.root) ?? null })
     } catch (err) {
-      const status = err instanceof SessionIdError ? 400 : 500
-      reply.code(status).send({ error: err instanceof Error ? err.message : String(err) })
+      if (!(err instanceof SessionIdError)) throw err
+      reply.code(400).send({ error: err.message })
     }
   })
 
   app.put('/api/chat/sessions/:id', async (request, reply) => {
     const id = (request.params as { id: string }).id
     const body = (request.body as { workspace?: string; title?: string; status?: 'regular' | 'archived' } | undefined) ?? {}
-    const ws = findWorkspace(loadConfig(), body.workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), body.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
@@ -958,14 +991,14 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
       const meta = upsertSession(ws.root, id, patch)
       reply.send({ session: { id: meta.id, title: meta.title, modified: meta.modified, messageCount: meta.messageCount } })
     } catch (err) {
-      const status = err instanceof SessionIdError ? 400 : 500
-      reply.code(status).send({ error: err instanceof Error ? err.message : String(err) })
+      if (!(err instanceof SessionIdError)) throw err
+      reply.code(400).send({ error: err.message })
     }
   })
 
   app.get('/api/chat/sessions/:id/messages', async (request, reply) => {
     const id = (request.params as { id: string }).id
-    const ws = findWorkspace(loadConfig(), (request.query as { workspace?: string }).workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), (request.query as { workspace?: string }).workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
@@ -973,15 +1006,15 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     try {
       reply.send(readUi(ws.root, id))
     } catch (err) {
-      const status = err instanceof SessionIdError ? 400 : 500
-      reply.code(status).send({ error: err instanceof Error ? err.message : String(err) })
+      if (!(err instanceof SessionIdError)) throw err
+      reply.code(400).send({ error: err.message })
     }
   })
 
   app.put('/api/chat/sessions/:id/messages', async (request, reply) => {
     const id = (request.params as { id: string }).id
     const body = (request.body as { workspace?: string; headId?: string | null; messages?: unknown } | undefined) ?? {}
-    const ws = findWorkspace(loadConfig(), body.workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), body.workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
@@ -1002,20 +1035,20 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
       })
       reply.send({ ok: true })
     } catch (err) {
-      const status = err instanceof SessionIdError ? 400 : 500
-      reply.code(status).send({ error: err instanceof Error ? err.message : String(err) })
+      if (!(err instanceof SessionIdError)) throw err
+      reply.code(400).send({ error: err.message })
     }
   })
 
   app.delete('/api/chat/sessions/:id', async (request, reply) => {
     const id = (request.params as { id: string }).id
-    const ws = findWorkspace(loadConfig(), (request.query as { workspace?: string }).workspace ?? '')
+    const ws = findWorkspace(workspaceConfig(request), (request.query as { workspace?: string }).workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
       return
     }
     try {
-      const key = sessionKey(ws.name, id)
+      const key = sessionKey(ws, id)
       const entry = sessions.get(key)
       if (entry) {
         entry.chat.dispose()
@@ -1024,13 +1057,13 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
       deleteStoredSession(ws.root, id)
       reply.send({ ok: true })
     } catch (err) {
-      const status = err instanceof SessionIdError ? 400 : 500
-      reply.code(status).send({ error: err instanceof Error ? err.message : String(err) })
+      if (!(err instanceof SessionIdError)) throw err
+      reply.code(400).send({ error: err.message })
     }
   })
 
   app.get('/api/chat/commands', async (request, reply) => {
-    const cfg = loadConfig()
+    const cfg = workspaceConfig(request)
     const ws = findWorkspace(cfg, (request.query as { workspace?: string }).workspace ?? '')
     if (!ws) {
       reply.code(400).send({ error: 'unknown workspace' })
@@ -1041,7 +1074,7 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     try {
       session = await getSession(ws, sessionId, false)
     } catch (err) {
-      reply.code(500).send({ error: err instanceof Error ? err.message : String(err) })
+      reply.code(500).send({ error: ws.private ? 'Assistant indisponible.' : err instanceof Error ? err.message : String(err) })
       return
     }
     reply.send({ commands: await session.commands() })

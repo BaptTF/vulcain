@@ -6,9 +6,14 @@ services:
     container_name: vulcain
     restart: unless-stopped
     environment:
+      - VULCAIN_AUTH=${VULCAIN_AUTH:-local}
+      - VULCAIN_PUBLIC_URL
+      - VULCAIN_OIDC_ISSUER
+      - VULCAIN_OIDC_CLIENT_ID
+      - VULCAIN_OIDC_CLIENT_SECRET
       - VULCAIN_MCP_TOKEN
     ports:
-      - "7331:7331"
+      - "127.0.0.1:7331:7331"
     volumes:
       - ${HOME}/vulcain/workspaces:/data/workspaces
       - vulcain-config:/data/.vulcain

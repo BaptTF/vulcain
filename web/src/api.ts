@@ -1,3 +1,5 @@
+import { connect, sessionFetch } from './identity'
+
 export interface Meta {
   theme: 'dark' | 'light'
   workspaces: { name: string; root?: string }[]
@@ -15,7 +17,7 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json')
   }
-  const res = await fetch(url, { ...init, headers })
+  const res = await sessionFetch(url, { ...init, headers })
   if (!res.ok) {
     let msg = `${res.status}`
     try {
@@ -50,7 +52,7 @@ export function downloadUrl(ws: string, path: string): string {
 }
 
 export async function readFile(ws: string, path: string): Promise<string> {
-  const r = await fetch(fileUrl(ws, path))
+  const r = await sessionFetch(fileUrl(ws, path))
   if (!r.ok) throw new Error(`read failed ${r.status}`)
   const ct = r.headers.get('content-type') ?? ''
   if (ct.startsWith('application/json')) {
@@ -61,13 +63,13 @@ export async function readFile(ws: string, path: string): Promise<string> {
 }
 
 export async function readFileBytes(ws: string, path: string): Promise<Uint8Array | null> {
-  const r = await fetch(fileUrl(ws, path))
+  const r = await sessionFetch(fileUrl(ws, path))
   if (!r.ok) return null
   return new Uint8Array(await r.arrayBuffer())
 }
 
-export function writeFile(ws: string, path: string, content: string): Promise<void> {
-  return req('/api/fs/file', { method: 'PUT', body: JSON.stringify({ ws, path, content }) })
+export function writeFile(ws: string, path: string, content: string, create?: boolean): Promise<void> {
+  return req('/api/fs/file', { method: 'PUT', body: JSON.stringify({ ws, path, content, create }) })
 }
 
 export function writeFileBase64(ws: string, path: string, contentBase64: string): Promise<void> {
@@ -207,8 +209,7 @@ let chatEventsRetry: number | undefined
 
 function ensureChatEvents(): void {
   if (chatEventsSocket) return
-  const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
-  const socket = new WebSocket(`${protocol}://${location.host}/api/chat/events`)
+  const socket = connect('/api/chat/events')
   chatEventsSocket = socket
   socket.addEventListener('message', ev => {
     let msg: ChatDoneEvent

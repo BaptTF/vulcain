@@ -47,6 +47,6 @@ RUN fc-cache -f
 EXPOSE 7331
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -sf http://127.0.0.1:7331/api/meta || exit 1
+  CMD curl -sf http://127.0.0.1:7331/healthz || exit 1
 
 CMD ["sh", "-c", "node scripts/bootstrap.mjs && node server/dist/index.js"]

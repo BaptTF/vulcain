@@ -1,3 +1,5 @@
+import { connect } from './identity'
+
 type Listener = (msg: { type: string; event: string; path: string }) => void
 
 interface Entry {
@@ -12,8 +14,7 @@ const entries = new Map<string, Entry>()
 export function subscribeWatch(ws: string, fn: Listener): () => void {
   let entry = entries.get(ws)
   if (!entry) {
-    const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
-    const socket = new WebSocket(`${protocol}://${location.host}/api/watch?ws=${encodeURIComponent(ws)}`)
+    const socket = connect(`/api/watch?ws=${encodeURIComponent(ws)}`)
     entry = { socket, listeners: new Set(), retryTimer: null, closed: false }
     entries.set(ws, entry)
 

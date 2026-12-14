@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { useDropzone } from 'react-dropzone'
 import { Tree, type MoveHandler, type NodeApi, type RenameHandler, type TreeApi } from 'react-arborist'
 import { toast } from 'sonner'
+import { FilePlus2, FolderPlus, RefreshCw, Search, Upload } from 'lucide-react'
 import { confirmDelete } from '../confirmDelete'
 import { downloadUrl, getTree, mkdir, remove, rename, touch, writeFileBase64, type TreeEntry } from '../api'
 import { subscribeWatch } from '../watch-client'
@@ -110,6 +111,7 @@ function moveNode(list: TreeNode[], id: string, targetParent: string): TreeNode[
 
 export default function FileTree({ ws, onOpen }: Props) {
   const [nodes, setNodes] = useState<TreeNode[]>([])
+  const [search, setSearch] = useState('')
   const [size, setSize] = useState({ w: 200, h: 400 })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
@@ -351,24 +353,25 @@ export default function FileTree({ ws, onOpen }: Props) {
           title="Nouveau fichier"
           onClick={() => beginCreate('file', parentDirOf(selectedId))}
         >
-          ＋
+          <FilePlus2 size={17} />
         </button>
         <button
           className="icon-btn"
           title="Nouveau dossier"
           onClick={() => beginCreate('dir', parentDirOf(selectedId))}
         >
-          ▤
+          <FolderPlus size={17} />
         </button>
         <input {...getInputProps()} />
-        <button className="icon-btn" title="Uploader des fichiers" disabled={uploading} onClick={() => pickInto('')}>
-          ⇧
+        <button className="icon-btn" title="Importer des fichiers" disabled={uploading} onClick={() => pickInto('')}>
+          <Upload size={17} />
         </button>
         <div className="spacer" />
-        <button className="icon-btn" title="Rafraichir" onClick={reload}>
-          ⟳
+        <button className="icon-btn" title="Actualiser" onClick={reload}>
+          <RefreshCw size={16} />
         </button>
       </div>
+      <label className="note-search"><Search size={15} /><input type="search" aria-label="Rechercher un fichier" placeholder="Rechercher…" value={search} onChange={e => setSearch(e.target.value)} /></label>
       <div
         {...getRootProps({
           className: 'tree-scroll' + (isDragActive ? ' drag-over' : '')
@@ -382,9 +385,11 @@ export default function FileTree({ ws, onOpen }: Props) {
             <Tree
               ref={treeRef}
               data={nodes}
+              searchTerm={search.trim()}
+              searchMatch={(node, term) => node.data.name.toLowerCase().includes(term.toLowerCase())}
               width={size.w}
               height={size.h}
-              rowHeight={24}
+              rowHeight={31}
               indent={14}
               openByDefault={false}
               initialOpenState={Object.fromEntries(nodes.filter(n => n.type === 'dir').map(n => [n.id, true]))}
@@ -396,7 +401,8 @@ export default function FileTree({ ws, onOpen }: Props) {
             </Tree>
           </RowExtrasContext.Provider>
         )}
-        {uploading && <div className="tree-uploading">Upload en cours…</div>}
+        {uploading && <div className="tree-uploading">Import en cours…</div>}
+        {!nodes.length && !uploading && <p className="tree-hint">Glissez ici vos notes, images ou PDF.</p>}
       </div>
       {menu && (
         <div className="tree-context" style={{ left: menu.x, top: menu.y }} onClick={e => e.stopPropagation()}>
@@ -404,13 +410,13 @@ export default function FileTree({ ws, onOpen }: Props) {
             <>
               <button onClick={() => runMenu(() => beginCreate('file', ''))}>Nouveau fichier</button>
               <button onClick={() => runMenu(() => beginCreate('dir', ''))}>Nouveau dossier</button>
-              <button onClick={() => runMenu(() => pickInto(''))}>Uploader ici</button>
+              <button onClick={() => runMenu(() => pickInto(''))}>Importer ici</button>
             </>
           ) : menu.isDir ? (
             <>
               <button onClick={() => runMenu(() => beginCreate('file', menu!.path))}>Nouveau fichier ici</button>
               <button onClick={() => runMenu(() => beginCreate('dir', menu!.path))}>Nouveau dossier ici</button>
-              <button onClick={() => runMenu(() => pickInto(menu!.path))}>Uploader ici</button>
+              <button onClick={() => runMenu(() => pickInto(menu!.path))}>Importer ici</button>
               <div className="sep" />
               <button onClick={() => runMenu(() => beginRename(menu!.path))}>Renommer</button>
               <button className="danger" onClick={() => runMenu(() => requestDelete(menu!.path))}>

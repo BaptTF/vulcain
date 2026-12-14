@@ -122,7 +122,11 @@ if (reactErrors.length) console.log('  ->', reactErrors[0].slice(0, 200))
 check('no uncaught page error', pageErrors.length === 0)
 if (pageErrors.length) console.log('  ->', pageErrors[0])
 
-check('app rendered (topbar)', await page.locator('.topbar .logo').isVisible())
+check('notes keep the studio navigation', await page.locator('.studio-rail .brand').isVisible() && await page.locator('a[aria-current="page"][href="/notes"]').isVisible())
+check('writing and files shown first', await page.locator('[data-view="editor"][aria-pressed="true"]').isVisible() && await page.locator('[data-view="tree"][aria-pressed="true"]').isVisible())
+await page.locator('[data-view="preview"]').click()
+await page.locator('[data-view="agent"]').click()
+await page.waitForTimeout(400)
 check('dockview workbench mounted', await page.locator('.dv-dockview').first().isVisible())
 check('chat panel rendered', await page.locator('.panel-chat .chat-header').isVisible())
 
@@ -233,7 +237,7 @@ check('long sash drag does not float a group', (await floatingGroupCount()) === 
 let editorReopenKeepsWidth = false
 if (resizeStuck) {
   const wide = settled.editor?.w ?? 0
-  const editorToggle = page.locator('.viewbar .pane-toggle', { hasText: 'Editor' })
+  const editorToggle = page.locator('[data-view="editor"]')
   await editorToggle.click()
   await page.waitForTimeout(350)
   const hidden = await page.evaluate(() => {
@@ -254,7 +258,7 @@ check('closing and reopening the editor keeps the resized width', editorReopenKe
 let siblingToggleKeepsEditor = false
 if (editorReopenKeepsWidth) {
   const wide = (await paneBoxes()).editor?.w ?? 0
-  const agentToggle = page.locator('.viewbar .pane-toggle', { hasText: 'Agent' })
+  const agentToggle = page.locator('[data-view="agent"]')
   await agentToggle.click()
   await page.waitForTimeout(350)
   await agentToggle.click()
@@ -272,7 +276,7 @@ let editorTabXKeepsWidth = false
 if (siblingToggleKeepsEditor) {
   const wide = (await paneBoxes()).editor?.w ?? 0
   await page
-    .locator('.dv-tab', { hasText: 'Editor' })
+    .locator('.dv-tab', { hasText: 'Écriture' })
     .first()
     .locator('.dv-default-tab-action')
     .click()
@@ -283,7 +287,7 @@ if (siblingToggleKeepsEditor) {
     const g = n.closest('.dv-groupview')
     return (g || n).getBoundingClientRect().width < 4
   })
-  await page.locator('.viewbar .pane-toggle', { hasText: 'Editor' }).click()
+  await page.locator('[data-view="editor"]').click()
   await page.waitForTimeout(400)
   const w = (await paneBoxes()).editor?.w ?? 0
   editorTabXKeepsWidth = hidden && w >= startW + 40 && Math.abs(w - wide) < 24
@@ -569,7 +573,7 @@ check(
 )
 
 // --- pane toggles (viewbar) ---
-const paneToggle = name => page.locator('.viewbar .pane-toggle', { hasText: name })
+const paneToggle = name => page.locator(`[data-view="${name.toLowerCase()}"]`)
 // collapsed panels are rendered at zero width (flex-basis:0), so test rendered width, not CSS visibility
 const boxVisible = async sel => {
   const el = page.locator(sel).first()
@@ -587,7 +591,7 @@ const panelHidden = async id => {
 }
 check('viewbar shows 4 pane toggles', (await page.locator('.viewbar .pane-toggle').count()) === 4)
 check(
-  'all main panes visible by default',
+  'all main panes visible after opening preview and assistant',
   (await boxVisible('.panel-preview')) &&
     (await boxVisible('.panel-chat')) &&
     (await boxVisible('.cm-editor'))
@@ -646,7 +650,7 @@ check('restored preview is not stacked under the editor', !previewStackedUnderEd
 
 // --- dockview: close via the tab X, reopen from the viewbar ---
 await page.waitForTimeout(500)
-const dockTab = title => page.locator('.dv-tab', { hasText: title }).first()
+const dockTab = title => page.locator(`.dv-tab[data-tab-panel-id="${title.toLowerCase()}"]`).first()
 check('dockview workbench is mounted', await page.locator('.dv-dockview').first().isVisible())
 check('tree tab exposes a close button', await dockTab('Tree').locator('.dv-default-tab-action').first().isVisible())
 await dockTab('Tree').locator('.dv-default-tab-action').first().click()
@@ -1284,7 +1288,7 @@ await page.locator('[data-testid="agent"] .aui-composer-input').fill(
 )
 await page.locator('[data-testid="agent"] .aui-composer-input').press('Enter')
 await page.waitForTimeout(250)
-const switcherBtn = page.locator('.topbar .btn', { hasText: '▾' }).first()
+const switcherBtn = page.locator('.workspace-choice')
 await switcherBtn.click()
 await page.waitForTimeout(300)
 await page.locator('.ws-menu .ws-menu-item', { hasText: 'Config' }).first().click()
@@ -1307,7 +1311,7 @@ if (toastSeen) await doneToast.getByRole('button', { name: 'Ouvrir' }).click()
 let backOnNotes = false
 for (let i = 0; i < 20; i++) {
   await page.waitForTimeout(250)
-  if (/notes/i.test((await switcherBtn.textContent()) ?? '')) {
+  if (/mon espace/i.test((await switcherBtn.textContent()) ?? '')) {
     backOnNotes = true
     break
   }
@@ -1339,11 +1343,11 @@ for (let i = 0; i < 20; i++) {
 check('toast opens the session scrolled to the end', scrolledToEnd)
 
 // --- workspace selector: fast switcher + open-folder explorer ---
-const wsTrigger = page.locator('.topbar .btn', { hasText: '▾' }).first()
+const wsTrigger = page.locator('.workspace-choice')
 const wsItem = text => page.locator('.ws-menu .ws-menu-item', { hasText: text }).first()
 await wsTrigger.click()
 await page.waitForTimeout(300)
-check('fast switcher lists configured workspace', await wsItem('Notes').isVisible())
+check('fast switcher lists configured workspace', await wsItem('Mon espace').isVisible())
 check('fast switcher lists config workspace', await wsItem('Config').isVisible())
 // switch away and back through the dropdown
 await wsItem('Config').click()
@@ -1379,7 +1383,7 @@ page.on('request', onSwitchReq)
 
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForTimeout(1500)
-check('reload after workspace switch keeps the app up', await page.locator('.topbar .logo').isVisible())
+check('reload after workspace switch keeps the app up', await page.locator('.studio-rail .brand').isVisible())
 check('still on config workspace after reload', /config/i.test((await wsTrigger.textContent()) ?? ''))
 check('reload does not 500 on files from the previous workspace', file500s.length === 0)
 if (file500s.length) console.log('  ->', file500s[0])
@@ -1393,7 +1397,7 @@ page.off('request', onSwitchReq)
 
 await wsTrigger.click()
 await page.waitForTimeout(300)
-await wsItem('Notes').click()
+await wsItem('Mon espace').click()
 let notesTabRestored = false
 for (let i = 0; i < 10; i++) {
   await page.waitForTimeout(300)
@@ -1406,7 +1410,7 @@ check('welcome.md tab restored when returning to Notes', notesTabRestored)
 let switchedBack = false
 for (let i = 0; i < 10; i++) {
   await page.waitForTimeout(300)
-  if (/notes/i.test((await wsTrigger.textContent()) ?? '')) {
+  if (/mon espace/i.test((await wsTrigger.textContent()) ?? '')) {
     switchedBack = true
     break
   }
@@ -1417,7 +1421,7 @@ console.log(`  trigger after notes: ${(await wsTrigger.textContent())?.trim()}`)
 const newWsName = `ws-${Date.now()}`
 await wsTrigger.click()
 await page.waitForTimeout(300)
-await wsItem('Nouveau workspace').click()
+await wsItem('Nouvel espace').click()
 await page.waitForTimeout(300)
 check('switcher offers new-workspace form', await page.locator('.ws-create-input').isVisible())
 await page.locator('.ws-create-input').fill(newWsName)
@@ -1433,7 +1437,7 @@ for (let i = 0; i < 10; i++) {
 check('new workspace created and selected', wsCreated)
 await wsTrigger.click()
 await page.waitForTimeout(300)
-await wsItem('Notes').click()
+await wsItem('Mon espace').click()
 await page.waitForTimeout(400)
 await wsTrigger.click()
 await page.waitForTimeout(300)
@@ -1451,7 +1455,7 @@ await page.keyboard.press('Escape')
 await page.waitForTimeout(200)
 await wsTrigger.click()
 await page.waitForTimeout(300)
-await wsItem('Notes').click()
+await wsItem('Mon espace').click()
 await page.waitForTimeout(400)
 // open the folder-explorer via the dropdown entry
 await wsTrigger.click()
@@ -1489,7 +1493,7 @@ check('created folder opened as workspace', folderOpened)
 await page.locator('.ws-modal .icon-btn').first().click().catch(() => {})
 await wsTrigger.click()
 await page.waitForTimeout(300)
-await wsItem('Notes').click()
+await wsItem('Mon espace').click()
 await page.waitForTimeout(400)
 
 await finish()

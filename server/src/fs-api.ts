@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { workspaceConfig } from './accounts.js'
 import {
   allWorkspaces,
   expandHome,
@@ -27,8 +28,8 @@ function httpError(statusCode: number, message: string): Error {
   return err
 }
 
-function workspace(name: string | undefined) {
-  const cfg = loadConfig()
+function workspace(req: FastifyRequest, name: string | undefined) {
+  const cfg = workspaceConfig(req)
   const ws = findWorkspace(cfg, name ?? '')
   if (!ws) throw httpError(404, `unknown workspace: ${name}`)
   return ws
@@ -111,11 +112,11 @@ async function walk(dir: string, rel: string, out: TreeEntry[], depth: number): 
 }
 
 export function registerFsApi(app: FastifyInstance): void {
-  app.get('/api/meta', async () => {
-    const cfg = loadConfig()
+  app.get('/api/meta', async req => {
+    const cfg = workspaceConfig(req)
     return {
       theme: cfg.theme,
-      workspaces: allWorkspaces(cfg).map(w => ({ name: w.name, root: tildePath(w.root) })),
+      workspaces: allWorkspaces(cfg).map(w => w.private ? { name: w.name } : { name: w.name, root: tildePath(w.root) }),
       defaultWorkspace: cfg.workspaces[0]?.name ?? '__config__'
     }
   })
@@ -123,6 +124,10 @@ export function registerFsApi(app: FastifyInstance): void {
   app.post('/api/meta/theme', async (req) => {
     const { theme } = req.body as { theme?: string }
     if (theme !== 'dark' && theme !== 'light') throw new Error('invalid theme')
+    if (req.account) {
+      req.accounts!.theme(req.account.user.id, theme)
+      return { ok: true, theme }
+    }
     const cfg = loadConfig()
     cfg.theme = theme
     saveConfig(cfg)
@@ -131,7 +136,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.get('/api/fs/tree', async (req) => {
     const q = req.query as { ws?: string }
-    const ws = workspace(q.ws)
+    const ws = workspace(req, q.ws)
     const out: TreeEntry[] = []
     await walk(ws.root, '', out, 0)
     return { root: ws.name, entries: out }
@@ -139,7 +144,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.get('/api/fs/file', async (req, reply) => {
     const q = req.query as { ws?: string; path?: string }
-    const ws = workspace(q.ws)
+    const ws = workspace(req, q.ws)
     const { abs, st } = await statInWorkspace(ws, q.path ?? '')
     if (!st.isFile()) throw httpError(404, 'not a file')
     const ext = path.extname(abs).slice(1).toLowerCase()
@@ -147,7 +152,8 @@ export function registerFsApi(app: FastifyInstance): void {
       const data = await fsp.readFile(abs)
       reply.header('content-type', mimeOf(ext))
       reply.header('content-length', st.size)
-      reply.header('cache-control', 'no-cache')
+      reply.header('cache-control', 'private, no-store')
+      reply.header('content-security-policy', "default-src 'none'; sandbox")
       reply.header('content-disposition', contentDisposition('inline', path.basename(abs)))
       return reply.send(data)
     }
@@ -156,7 +162,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.get('/api/fs/download', async (req, reply) => {
     const q = req.query as { ws?: string; path?: string }
-    const ws = workspace(q.ws)
+    const ws = workspace(req, q.ws)
     const { abs, st } = await statInWorkspace(ws, q.path ?? '')
     if (!st.isFile()) throw httpError(404, 'not a file')
     const name = path.basename(abs)
@@ -168,6 +174,7 @@ export function registerFsApi(app: FastifyInstance): void {
   })
 
   app.get('/api/fs/browse', async (req) => {
+    if (req.account) throw httpError(403, 'Navigation serveur désactivée.')
     const q = req.query as { path?: string }
     const { root, abs } = resolveBrowse(q.path ?? '')
     if (isSandboxed()) await fsp.mkdir(root, { recursive: true })
@@ -184,6 +191,7 @@ export function registerFsApi(app: FastifyInstance): void {
   })
 
   app.post('/api/fs/browse/mkdir', async (req) => {
+    if (req.account) throw httpError(403, 'Navigation serveur désactivée.')
     const body = req.body as { path?: string }
     const rawPath = (body.path ?? '').trim()
     if (!rawPath) throw new Error('chemin requis')
@@ -195,8 +203,12 @@ export function registerFsApi(app: FastifyInstance): void {
   app.post('/api/workspaces', async (req) => {
     const body = req.body as { name?: string; path?: string; create?: boolean }
     const name = (body.name ?? '').trim()
-    if (/[\\/:*?"<>|]/.test(name)) throw new Error('nom de workspace invalide')
-    if (name === '__config__') throw new Error('nom de workspace réservé')
+    if (/[\\/:*?"<>|]/.test(name) || name === '__config__' || name.startsWith('.') || name.length > 80) throw httpError(400, 'Nom d’espace invalide.')
+    if (req.account) {
+      if (body.create !== true || body.path !== undefined || !name) throw httpError(400, 'Un nom est requis.')
+      if (!req.accounts!.createSpace(req.account.user.id, name)) throw httpError(409, 'Cet espace existe déjà.')
+      return { ok: true, name }
+    }
 
     let candidate: string
     if (body.create) {
@@ -245,6 +257,7 @@ export function registerFsApi(app: FastifyInstance): void {
   })
 
   app.delete('/api/workspaces/:name', async (req) => {
+    if (req.account) throw httpError(403, 'Espace personnel.')
     const { name } = req.params as { name: string }
     const cfg = loadConfig()
     const before = cfg.workspaces.length
@@ -255,23 +268,25 @@ export function registerFsApi(app: FastifyInstance): void {
   })
 
   app.put('/api/fs/file', async (req) => {
-    const body = req.body as { ws?: string; path?: string; content?: string; contentBase64?: string }
-    const ws = workspace(body.ws)
+    const body = req.body as { ws?: string; path?: string; content?: string; contentBase64?: string; create?: boolean }
+    const ws = workspace(req, body.ws)
     const abs = resolveInWorkspace(ws, body.path ?? '')
     const st = await fsp.stat(abs).catch(() => null)
     if (st?.isDirectory()) throw new Error(`un dossier porte déjà ce nom : ${body.path}`)
     await fsp.mkdir(path.dirname(abs), { recursive: true })
-    if (body.contentBase64 !== undefined) {
-      await fsp.writeFile(abs, Buffer.from(body.contentBase64, 'base64'))
-    } else {
-      await fsp.writeFile(abs, body.content ?? '', 'utf8')
+    const content = body.contentBase64 === undefined ? body.content ?? '' : Buffer.from(body.contentBase64, 'base64')
+    try {
+      await fsp.writeFile(abs, content, { flag: body.create ? 'wx' : 'w' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw httpError(409, 'Une note porte déjà ce nom.')
+      throw error
     }
     return { ok: true }
   })
 
   app.post('/api/fs/mkdir', async (req) => {
     const body = req.body as { ws?: string; path?: string }
-    const ws = workspace(body.ws)
+    const ws = workspace(req, body.ws)
     const abs = resolveInWorkspace(ws, body.path ?? '')
     const st = await fsp.stat(abs).catch(() => null)
     if (st?.isFile()) throw new Error(`un fichier porte déjà ce nom : ${body.path}`)
@@ -281,7 +296,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.post('/api/fs/touch', async (req) => {
     const body = req.body as { ws?: string; path?: string }
-    const ws = workspace(body.ws)
+    const ws = workspace(req, body.ws)
     const abs = resolveInWorkspace(ws, body.path ?? '')
     await fsp.mkdir(path.dirname(abs), { recursive: true })
     const st = await fsp.stat(abs).catch(() => null)
@@ -292,7 +307,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.post('/api/fs/rename', async (req) => {
     const body = req.body as { ws?: string; from?: string; to?: string }
-    const ws = workspace(body.ws)
+    const ws = workspace(req, body.ws)
     const from = resolveInWorkspace(ws, body.from ?? '')
     const to = resolveInWorkspace(ws, body.to ?? '')
     await fsp.mkdir(path.dirname(to), { recursive: true })
@@ -302,7 +317,7 @@ export function registerFsApi(app: FastifyInstance): void {
 
   app.delete('/api/fs/delete', async (req) => {
     const body = req.body as { ws?: string; path?: string }
-    const ws = workspace(body.ws)
+    const ws = workspace(req, body.ws)
     await fsp.rm(resolveInWorkspace(ws, body.path ?? ''), { recursive: true })
     return { ok: true }
   })

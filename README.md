@@ -5,7 +5,7 @@ Vulcain est un atelier de préparation de cours d’anglais pour le lycée. Le m
 - **Discussion** : décrivez votre projet, par exemple « Première LVB, trois séances de 50 minutes sur Ellis Island, avec un podcast final ». Précisez la classe et le groupe. Le trombone ouvre le corpus : documents anglophones, recherche web facultative, liens ou extraits personnels.
 - **Plan** : demandez une proposition dans la discussion ou activez directement le mode plan. Modifiez problématique, axes, objectifs, ordre des séances, activités et supports avant validation.
 - **Cours** : construisez puis éditez séparément la fiche professeur, la fiche élève et l’évaluation. Chaque fiche est téléchargeable en Markdown ou en PDF. « Copier dans les notes » crée un dossier indépendant, sans écraser les fichiers précédents.
-- **Notes et fichiers** (`/notes`) conserve l’éditeur CodeMirror, les aperçus Markdown/Typst, les PDF et le chat généraliste [pi](https://github.com/earendil-works/pi).
+- **Notes et fichiers** (`/notes`) : note libre, séance ou fiche de lecture, recherche par nom, aperçu Markdown/Typst et assistant. « Préparer une séquence » permet de relire et de joindre un extrait sans modifier le fichier d’origine.
 
 Le référentiel reprend le [BO du 29 mai 2025](https://www.education.gouv.fr/bo/2025/Hebdo22/MENE2504621A) et son annexe 4 : seconde à partir de 2025–2026, première et terminale générales et technologiques à partir de 2026–2027, hors spécialité. En terminale (`terminale` ou `terminale_technologique` dans MCP), les cibles annuelles sont **B2 en LVA**, B1 en LVB et A2+ / B1 en LVC.
 
@@ -23,7 +23,19 @@ npm run bootstrap        # crée ~/.vulcain/config/config.json + skills/, instal
 npm run dev              # serveur :7331 + vite :5173 (ouvrir http://localhost:5173)
 ```
 
-Le serveur embarque le SDK pi ; le mode guidé ne nécessite ni installation globale ni compte. `npm start` sert le site compilé et l’API ensemble. Les séquences sont conservées dans `studio.sqlite` sous `VULCAIN_HOME` (par défaut `~/.vulcain`), séparées par racine de workspace. Inclure ce fichier dans les sauvegardes, serveur et clients locaux arrêtés.
+`npm start` sert le site compilé et l’API ensemble. Sans configuration OIDC, le mode local est réservé à la boucle locale. Docker Compose sélectionne explicitement `VULCAIN_AUTH=local` et ne publie le port que sur `127.0.0.1`. Ne jamais exposer ce mode mono-utilisateur ni le placer derrière un proxy public.
+
+## Comptes privés · Authelia
+
+Utiliser un client confidentiel OpenID Connect, flux `authorization_code`, PKCE `S256` obligatoire, authentification `client_secret_basic`, scopes `openid profile email`, URI de retour exacte `<origine publique>/auth/callback`. Restreindre l’accès via la politique du client Authelia. Vulcain ne consulte pas les en-têtes d’identité du proxy.
+
+Variables requises : `VULCAIN_AUTH=oidc`, `VULCAIN_PUBLIC_URL` et `VULCAIN_OIDC_ISSUER` (origines HTTPS sans chemin), `VULCAIN_OIDC_CLIENT_ID` et `VULCAIN_OIDC_CLIENT_SECRET` (gestionnaire de secrets). HTTP n’est accepté que pour les tests sur la boucle locale. La sonde de vie est `/healthz` ; `/api/health/ready` exige le mode OIDC et une découverte réussie. Valider la connexion complète avant de retirer le contrôle d’accès du proxy.
+
+Le premier accès crée un compte par émetteur, client et sujet OIDC, jamais par adresse e-mail. Sessions de 8 heures, sans conservation des jetons du fournisseur. La déconnexion de Vulcain invalide la session locale ; la déconnexion d’Authelia est distincte. Les permissions sont vérifiées par Authelia à la connexion, pas à chaque requête.
+
+Sauvegarder ensemble `VULCAIN_HOME/accounts/` (registre SQLite, notes et conversations) et `VULCAIN_HOME/studio.sqlite` (séquences par racine d’espace) avec les processus arrêtés. Les anciens espaces mono-utilisateur, y compris `Test`, restent à leur emplacement, hors des comptes connectés. Aucune attribution au premier visiteur. Pour reprendre des documents, importer les fichiers choisis dans l’espace du propriétaire après vérification. Les séquences historiques ne sont pas transférées automatiquement.
+
+En mode connecté, le chat des notes utilise un contexte pédagogique isolé, sans outils système, extensions du disque ni accès général aux serveurs MCP partagés. Seule la recherche `brave-brave_web_search` est autorisée si disponible. Coller l’extrait à traiter dans le chat.
 
 ## Connecter un agent MCP
 
@@ -43,7 +55,9 @@ Le serveur embarque le SDK pi ; le mode guidé ne nécessite ni installation glo
 
 Avec le même `VULCAIN_HOME`, les mêmes chemins de workspaces et éventuellement le même `PI_CODING_AGENT_DIR`, il n’est pas nécessaire de démarrer le serveur web. Depuis le dépôt, la commande équivalente est `npm run --silent mcp` (stdout réservé au protocole).
 
-**Distant (Streamable HTTP)** : `POST /mcp` sur le serveur Fastify, sans état de transport. Désactivé si `VULCAIN_MCP_TOKEN` est vide. Définissez un secret aléatoire côté serveur puis configurez l’en-tête `Authorization: Bearer <jeton>` côté client, jamais dans l’URL. Le jeton donne accès à toutes les séquences des espaces configurés. Pour un agent distant, publiez uniquement `/mcp` derrière HTTPS. Le jeton ne protège **ni le site ni `/api`** : gardez-les sur un réseau de confiance ou derrière une authentification distincte.
+**Mode connecté** : dans « Connecter un agent », créer une clé nominative, affichée une seule fois et révocable, valable 90 jours pour toutes les séquences de ce compte. Utiliser `POST /mcp` en HTTPS avec `Authorization: Bearer <clé>`, jamais dans l’URL. Les agents distants n’ont pas besoin des paramètres du fournisseur. Pour un processus stdio lancé par l’administrateur dans le même environnement OIDC que le serveur, ajouter `VULCAIN_AGENT_KEY`. Une session navigateur n’autorise pas MCP et une clé MCP n’autorise pas l’API du navigateur.
+
+**Mode local** : `/mcp` est désactivé sans `VULCAIN_MCP_TOKEN`. Ce jeton global n’est accepté qu’en mode local ; il ne protège ni le site ni `/api`.
 
 **Parcours conseillé** :
 
@@ -67,12 +81,12 @@ Point camofox depuis le conteneur : mettre dans config.json `tools.camofox.baseU
 
 ## Configuration — `~/.vulcain/config/config.json`
 
-Source de vérité unique. Dans **Notes et fichiers**, le sélecteur d’espace permet d’ouvrir **Config** (`config.json` éditable et dossier `skills/`).
+Configuration de l’opérateur. En mode local uniquement, le sélecteur d’espace permet d’ouvrir **Configuration** (`config.json` éditable et dossier `skills/`). Les chemins configurés, le prompt et les extensions ci-dessous ne donnent aucun accès aux espaces des comptes OIDC.
 
 | Clé | Rôle |
 |---|---|
-| `theme` | `dark` \| `light` (bouton de bascule dans la topbar) |
-| `workspaces` | liste `{name, path}` — le serveur ne touche QUE ces racines (+ workspace config) |
+| `theme` | `dark` \| `light` ; choix du navigateur en local, du compte en OIDC |
+| `workspaces` | liste `{name, path}` pour le mode local uniquement |
 | `configWorkspace` | chemin du dossier ouvert par le bouton Config |
 | `llm.provider` | génère `~/.pi/agent/models.json` au boot (baseUrl/api/apiKey/models) |
 | `agent.systemPrompt` | chemin vers le `SYSTEM.md` du système (défaut : `<configWorkspace>/SYSTEM.md`). Synchronisé vers `~/.pi/agent/SYSTEM.md` au boot, pour remplacer le system prompt par défaut « coding agent » de pi |
@@ -133,9 +147,12 @@ nix develop
 npm run lint
 npm run build
 npm run test:studio
+npm run test:mcp
+npm run test:accounts
 npm run test:config
 npm run test:websearch
 npm ci --prefix test/ui
+VULCAIN_TEST_BROWSER=1 npm run test:accounts
 npm run test:ui
 ```
 

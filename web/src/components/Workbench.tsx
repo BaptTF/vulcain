@@ -18,34 +18,36 @@ import {
   type DockviewApi,
   type DockviewReadyEvent,
   type GetTabContextMenuItemsParams,
-  type IDockviewPanelHeaderProps,
-  type IDockviewPanelProps
+  type IDockviewPanelHeaderProps
 } from 'dockview-react'
 import FileTree from './FileTree'
 import EditorPane, { PreviewPane, type Tab } from './EditorPane'
 import Chat from './Chat'
+import { storageKey } from '../identity'
 
 export type PaneId = 'tree' | 'editor' | 'preview' | 'agent'
 
 export const PANE_IDS: PaneId[] = ['tree', 'editor', 'preview', 'agent']
 
-const LAYOUT_KEY = 'vulcain.dock.v2'
-const SIZES_KEY = 'vulcain.dock.sizes.v2'
+const LAYOUT_KEY = storageKey('dock.v3')
+const SIZES_KEY = storageKey('dock.sizes.v3')
 
 const DEFAULT_PANE_WIDTH: Partial<Record<PaneId, number>> = {
   tree: 240,
   agent: 360
 }
 
-const PANE_TITLE: Record<PaneId, string> = {
-  tree: 'Tree',
-  editor: 'Editor',
-  preview: 'Preview',
-  agent: 'Agent'
+export const paneTitle: Record<PaneId, string> = {
+  tree: 'Fichiers',
+  editor: 'Écriture',
+  preview: 'Aperçu',
+  agent: 'Assistant'
 }
 
 export interface WorkbenchHandle {
   togglePane: (id: PaneId) => void
+  show: (id: PaneId) => void
+  text: () => string | undefined
 }
 
 interface LiveDoc {
@@ -55,6 +57,7 @@ interface LiveDoc {
 
 interface WorkbenchValue {
   ws: string
+  create: () => void
   tabs: Tab[]
   activePath: string | null
   onActivate: (path: string) => void
@@ -76,7 +79,7 @@ function useWorkbench(): WorkbenchValue {
   return ctx
 }
 
-function TreeDock(_props: IDockviewPanelProps) {
+function TreeDock() {
   const { ws, onOpen } = useWorkbench()
   return (
     <div className="panel-tree" data-testid="tree">
@@ -85,8 +88,8 @@ function TreeDock(_props: IDockviewPanelProps) {
   )
 }
 
-function EditorDock(_props: IDockviewPanelProps) {
-  const { ws, tabs, activePath, onActivate, onClose, flushRef, setLive } = useWorkbench()
+function EditorDock() {
+  const { ws, tabs, activePath, onActivate, onClose, flushRef, setLive, create } = useWorkbench()
   const onLiveChange = useCallback((path: string | null, text: string) => {
     setLive({ path, text })
   }, [setLive])
@@ -94,6 +97,7 @@ function EditorDock(_props: IDockviewPanelProps) {
     <div className="panel-center" data-testid="editor">
       <EditorPane
         ws={ws}
+        create={create}
         tabs={tabs}
         activePath={activePath}
         onActivate={onActivate}
@@ -105,12 +109,12 @@ function EditorDock(_props: IDockviewPanelProps) {
   )
 }
 
-function PreviewDock(_props: IDockviewPanelProps) {
+function PreviewDock() {
   const { ws, live } = useWorkbench()
   return <PreviewPane ws={ws} path={live.path} content={live.text} />
 }
 
-function AgentDock(_props: IDockviewPanelProps) {
+function AgentDock() {
   const { ws, onOpen, sessionFocus, onSessionFocusApplied, onActiveThreadChange } = useWorkbench()
   const [mounted, setMounted] = useState<string[]>(() => (ws ? [ws] : []))
 
@@ -171,7 +175,7 @@ function HideTab(props: IDockviewPanelHeaderProps) {
 
 function getTabContextMenuItems(params: GetTabContextMenuItemsParams) {
   return [
-    { label: 'Hide', action: () => hidePaneById.current(params.panel.id) },
+    { label: 'Masquer', action: () => hidePaneById.current(params.panel.id) },
     ...TAB_CONTEXT_MENU_ITEMS
   ]
 }
@@ -226,8 +230,8 @@ function snapshotPaneSizes(api: DockviewApi, sizes: Partial<Record<PaneId, numbe
   }
 }
 
-function hidePane(panel: DockPanel): void {
-  panel.api.updateParameters({ hidden: true })
+function hidePane(panel: DockPanel, api: DockviewApi): void {
+  panel.api.updateParameters({ hidden: true, priorWidth: panel.api.width, editorWidth: api.getPanel('editor')?.api.width })
   const group = panel.api.group
   const shown = group.panels.filter(p => !isUserHidden(p))
   if (shown.length === 0) {
@@ -238,9 +242,15 @@ function hidePane(panel: DockPanel): void {
   if (!active || isUserHidden(active)) shown[0]?.api.setActive()
 }
 
-function showPane(panel: DockPanel): void {
-  panel.api.updateParameters({ hidden: undefined })
-  if (!panel.api.group.api.isVisible) panel.api.group.api.setVisible(true)
+function showPane(panel: DockPanel, api: DockviewApi): void {
+  const width = panel.params?.priorWidth
+  const editorWidth = panel.params?.editorWidth
+  panel.api.updateParameters({ hidden: undefined, priorWidth: undefined, editorWidth: undefined })
+  if (!panel.api.group.api.isVisible) {
+    panel.api.group.api.setVisible(true)
+    if (typeof width === 'number' && width > 0) panel.api.setSize({ width })
+    if (panel.id !== 'editor' && editorWidth && paneIsShown(api, 'editor')) api.getPanel('editor')?.api.setSize({ width: editorWidth })
+  }
   panel.api.setActive()
 }
 
@@ -265,14 +275,17 @@ function applyUserHiddenState(api: DockviewApi): void {
 function addPane(api: DockviewApi, id: PaneId, sizes: Partial<Record<PaneId, number>>): void {
   if (api.getPanel(id)) return
   const width = sizes[id]
+  const tree = api.getPanel('tree')
+  const treeWidth = tree?.api.width
   const panel = api.addPanel({
     id,
     component: id,
-    title: PANE_TITLE[id],
+    title: paneTitle[id],
     minimumWidth: id === 'tree' ? 140 : 180,
     initialWidth: width,
     position: defaultPosition(api, id)
   })
+  if (tree && treeWidth) tree.api.setSize({ width: treeWidth })
   if (width) panel.api.setSize({ width })
 }
 
@@ -296,13 +309,13 @@ function defaultPosition(api: DockviewApi, id: PaneId) {
 
 function applyDefaultLayout(api: DockviewApi, visible: Record<PaneId, boolean>): void {
   if (visible.tree) {
-    api.addPanel({ id: 'tree', component: 'tree', title: PANE_TITLE.tree, initialWidth: 240 })
+    api.addPanel({ id: 'tree', component: 'tree', title: paneTitle.tree, initialWidth: 240 })
   }
   if (visible.editor) {
     api.addPanel({
       id: 'editor',
       component: 'editor',
-      title: PANE_TITLE.editor,
+      title: paneTitle.editor,
       minimumWidth: 180,
       position: visible.tree ? { referencePanel: 'tree', direction: 'right' } : undefined
     })
@@ -312,7 +325,7 @@ function applyDefaultLayout(api: DockviewApi, visible: Record<PaneId, boolean>):
     api.addPanel({
       id: 'preview',
       component: 'preview',
-      title: PANE_TITLE.preview,
+      title: paneTitle.preview,
       minimumWidth: 180,
       position: ref ? { referencePanel: ref, direction: 'right' } : undefined
     })
@@ -322,7 +335,7 @@ function applyDefaultLayout(api: DockviewApi, visible: Record<PaneId, boolean>):
     api.addPanel({
       id: 'agent',
       component: 'agent',
-      title: PANE_TITLE.agent,
+      title: paneTitle.agent,
       initialWidth: 360,
       minimumWidth: 180,
       position: ref ? { referencePanel: ref, direction: 'right' } : undefined
@@ -360,6 +373,8 @@ function restoreLayout(api: DockviewApi, fallback: Record<PaneId, boolean>): boo
 
 interface Props {
   ws: string
+  mobileView?: PaneId
+  create: () => void
   theme: 'dark' | 'light'
   panes: Record<PaneId, boolean>
   onPanesChange: (panes: Record<PaneId, boolean>) => void
@@ -377,6 +392,8 @@ interface Props {
 const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
   {
     ws,
+    mobileView,
+    create,
     theme,
     panes,
     onPanesChange,
@@ -456,6 +473,7 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
   const value = useMemo<WorkbenchValue>(
     () => ({
       ws,
+      create,
       tabs,
       activePath,
       onActivate,
@@ -470,6 +488,7 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
     }),
     [
       ws,
+      create,
       tabs,
       activePath,
       onActivate,
@@ -496,18 +515,30 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
     if (!api) return
     const panel = api.getPanel(id)
     if (!panel || !paneIsShown(api, id as PaneId)) return
-    hidePane(panel)
+    hidePane(panel, api)
     applyUserHiddenState(api)
     syncPanes(api)
   }
 
   useImperativeHandle(ref, () => ({
+    text() {
+      return live.path === activePath ? live.text : undefined
+    },
+    show(id: PaneId) {
+      const api = apiRef.current
+      if (mobileView || !api) return
+      const panel = api.getPanel(id)
+      if (panel) showPane(panel, api)
+      else addPane(api, id, paneSizes.current)
+      applyUserHiddenState(api)
+      syncPanes(api)
+    },
     togglePane(id: PaneId) {
       const api = apiRef.current
       if (!api) return
       const panel = api.getPanel(id)
-      if (paneIsShown(api, id) && panel) hidePane(panel)
-      else if (panel) showPane(panel)
+      if (paneIsShown(api, id) && panel) hidePane(panel, api)
+      else if (panel) showPane(panel, api)
       else addPane(api, id, paneSizes.current)
       applyUserHiddenState(api)
       syncPanes(api)
@@ -519,6 +550,11 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
       const api = event.api
       apiRef.current = api
       restoredRef.current = restoreLayout(api, initialPanes.current)
+      if (sessionFocus) {
+        const agent = api.getPanel('agent')
+        if (agent) showPane(agent, api)
+        else addPane(api, 'agent', paneSizes.current)
+      }
       applyUserHiddenState(api)
       syncPanes(api)
       if (paneIsShown(api, 'editor')) api.getPanel('editor')?.api.setActive()
@@ -550,7 +586,12 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
 
   return (
     <WorkbenchContext.Provider value={value}>
-      <div className="vulcain-dock">
+      {mobileView ? <div className="mobile-book">
+        <div hidden={mobileView !== 'tree'}><TreeDock /></div>
+        <div hidden={mobileView !== 'editor'}><EditorDock /></div>
+        {mobileView === 'preview' && <div><PreviewDock /></div>}
+        <div hidden={mobileView !== 'agent'}><AgentDock /></div>
+      </div> : <div className="vulcain-dock">
         <DockviewReact
           theme={dockTheme}
           components={dockComponents}
@@ -559,7 +600,7 @@ const Workbench = forwardRef<WorkbenchHandle, Props>(function Workbench(
           getTabContextMenuItems={getTabContextMenuItems}
           onReady={onReady}
         />
-      </div>
+      </div>}
     </WorkbenchContext.Provider>
   )
 })

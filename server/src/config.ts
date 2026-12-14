@@ -209,20 +209,35 @@ export function tildePath(p: string): string {
 export interface ResolvedWorkspace {
   name: string
   root: string
+  private?: boolean
 }
 
-export function allWorkspaces(cfg: VulcainConfig): ResolvedWorkspace[] {
-  const list = cfg.workspaces.map(w => ({ name: w.name, root: expandHome(w.path) }))
-  list.push({ name: '__config__', root: expandHome(cfg.configWorkspace) })
+export interface WorkspaceConfig {
+  workspaces: WorkspaceDef[]
+  configWorkspace?: string
+}
+
+export function allWorkspaces(cfg: WorkspaceConfig): ResolvedWorkspace[] {
+  const list: ResolvedWorkspace[] = cfg.workspaces.map(w => ({ name: w.name, root: expandHome(w.path), private: !cfg.configWorkspace }))
+  if (cfg.configWorkspace) list.push({ name: '__config__', root: expandHome(cfg.configWorkspace) })
   return list
 }
 
-export function findWorkspace(cfg: VulcainConfig, name: string): ResolvedWorkspace | undefined {
+export function findWorkspace(cfg: WorkspaceConfig, name: string): ResolvedWorkspace | undefined {
   return allWorkspaces(cfg).find(w => w.name === name)
 }
 
 export function resolveInWorkspace(ws: ResolvedWorkspace, rel: string): string {
   const root = path.resolve(ws.root)
+  if (ws.private) {
+    if (!rel || path.isAbsolute(rel) || /[\\\0]/.test(rel)) throw new Error('Chemin invalide.')
+    let current = root
+    for (const part of rel.split('/')) {
+      if (!part || part.startsWith('.')) throw new Error('Chemin invalide.')
+      current = path.join(current, part)
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('Lien non autorisé.')
+    }
+  }
   const abs = path.resolve(root, rel)
   if (abs !== root && !abs.startsWith(root + path.sep)) {
     throw new Error('path escapes workspace')

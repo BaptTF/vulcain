@@ -57,21 +57,19 @@ export async function withSessionLock<T>(wsRoot: string, id: string, fn: () => T
   const current = new Promise<void>(r => {
     release = r
   })
-  locks.set(
-    key,
-    previous.then(() => current)
-  )
+  const queued = previous.then(() => current)
+  locks.set(key, queued)
   try {
     await previous
     return await fn()
   } finally {
     release()
-    if (locks.get(key) === current) locks.delete(key)
+    if (locks.get(key) === queued) locks.delete(key)
   }
 }
 
 export function assertSessionId(id: string): string {
-  if (!id || id.length > 200 || /[\\/]/.test(id) || id.includes('..') || id.includes('\0')) {
+  if (typeof id !== 'string' || !id || id === '.' || id.length > 200 || /[\\/]/.test(id) || id.includes('..') || id.includes('\0')) {
     throw new SessionIdError()
   }
   return id
