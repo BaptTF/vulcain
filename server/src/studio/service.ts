@@ -83,7 +83,7 @@ export function studioService(db: CourseStore) {
     async discuss_course(args, signal) {
       const course = db.get(args)
       if (!course.plan && args.message !== course.brief) {
-        course.profile = { ...course.profile, ...detectProfile(args.message) }
+        course.profile = { ...course.profile, ...detectProfile(args.message, course.profile.grade) }
         validateYear(course.profile)
       }
       const { value, ...info } = await discuss(course, args.message, { engine: args.engine, signal })
@@ -95,7 +95,7 @@ export function studioService(db: CourseStore) {
       const course = db.get(args)
       if (args.instruction) {
         course.messages.push({ role: 'user', text: args.instruction })
-        const profile = { ...course.profile, ...detectProfile(args.instruction) }
+        const profile = { ...course.profile, ...detectProfile(args.instruction, course.profile.grade) }
         if (course.documents && JSON.stringify(course.profile) !== JSON.stringify(profile)) course.outdated = true
         course.profile = profile
         validateYear(course.profile)

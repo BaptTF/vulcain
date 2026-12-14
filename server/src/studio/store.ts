@@ -4,7 +4,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expandHome, findWorkspace, loadConfig, resolveInWorkspace, vulcainHome } from '../config.js'
 import type { Copies, Course, Documents, Summary } from './contract.js'
-import { docKinds, docName, effectiveFrom } from './curriculum.js'
+import { docKinds, docName, effectiveFrom, gradeName } from './curriculum.js'
 
 export class StudioError extends Error {
   constructor(readonly statusCode: number, message: string) {
@@ -24,7 +24,8 @@ function root(workspace: string) {
 }
 
 export function validateYear({ grade, year }: Course['profile']) {
-  if (year < effectiveFrom(grade)) throw new StudioError(400, 'Le programme de première présenté ici s’applique à partir de la rentrée 2026.')
+  const start = effectiveFrom(grade)
+  if (year < start) throw new StudioError(400, `Le programme de ${gradeName[grade].toLowerCase()} présenté ici s’applique à partir de la rentrée ${start}.`)
 }
 
 export function exportDocuments(workspace: string, course: Course): Copies {

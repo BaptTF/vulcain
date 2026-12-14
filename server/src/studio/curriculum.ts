@@ -1,6 +1,6 @@
 import type { Profile, Summary } from './contract.js'
 
-export const grades = ['seconde', 'premiere', 'technologique'] as const
+export const grades = ['seconde', 'premiere', 'technologique', 'terminale', 'terminale_technologique'] as const
 export const languages = ['LVA', 'LVB', 'LVC'] as const
 export const skills = ['CE', 'CO', 'EOC', 'EOI', 'EE', 'MED'] as const
 export const media = ['Texte', 'Image', 'Audio', 'Vidéo', 'Document'] as const
@@ -10,7 +10,15 @@ export type Language = typeof languages[number]
 export type Skill = typeof skills[number]
 export type DocKind = typeof docKinds[number]
 
-export const gradeName = { seconde: 'Seconde', premiere: 'Première', technologique: 'Première techno' }
+export const gradeName: Record<Grade, string> = {
+  seconde: 'Seconde', premiere: 'Première', technologique: 'Première techno',
+  terminale: 'Terminale', terminale_technologique: 'Terminale techno'
+}
+export function gradeLevel(grade: Grade) {
+  if (grade === 'technologique') return 'premiere'
+  if (grade === 'terminale_technologique') return 'terminale'
+  return grade
+}
 export const skillName: Record<Skill, string> = {
   CE: 'Compréhension écrite', CO: 'Compréhension orale', EOC: 'Expression orale en continu',
   EOI: 'Interaction orale', EE: 'Expression écrite', MED: 'Médiation'
@@ -38,6 +46,14 @@ const premiere = [
   { title: 'L’être humain et la nature', examples: ['Les parcs nationaux, outils de préservation de la nature', 'Vivre avec et vivre de la nature'] },
   { title: 'Les aires anglophones américaines', examples: ['Les Caraïbes dans les Amériques et le monde', 'Le pôle d’attraction nord-américain'] }
 ]
+const terminale = [
+  { title: 'Espace privé et espace public', examples: ['Les chasses aux sorcières, de Salem à Hollywood, tribunal médiatique et procès d’intentions', 'Les espaces de travail, privés ou publics'] },
+  { title: 'Territoire et mémoire', examples: ['Histoire et mémoire de l’esclavage et de la colonisation dans les sociétés du monde anglophone', 'Les commémorations au sein du Commonwealth'] },
+  { title: 'Fictions et réalités', examples: ['La dystopie, une catharsis sociétale ?', 'Le rêve américain à travers la fiction : le questionnement d’un mythe'] },
+  { title: 'Enjeux et formes de la communication', examples: ['Chacun sa vérité ? Le défi du complotisme', 'Forme et portée du discours politique, de Winston Churchill aux réseaux sociaux'] },
+  { title: 'Citoyenneté et mondes virtuels', examples: ['La vie connectée est-elle synonyme de vie exposée ?', 'Nouvelles modalités d’apprentissage à l’heure de l’intelligence artificielle dans le monde éducatif anglophone'] },
+  { title: 'Le Royaume-Uni et ses nations', examples: ['Un Royaume toujours uni ?', 'La BBC, vecteur de soft power britannique ?', 'Glasgow et Édimbourg : deux visages de l’Écosse en mutation', 'L’Irlande du Nord : identités plurielles ?'] }
+]
 
 const outcomes = {
   'A1+': {
@@ -55,6 +71,11 @@ const outcomes = {
     production: 'Présenter son environnement, des habitudes ou des activités passées en reliant des phrases simples.',
     interaction: 'Participer à un échange structuré, demander une précision et relayer les idées essentielles.'
   },
+  'A2+ / B1': {
+    reception: 'Repérer les points principaux et quelques détails d’un document factuel sur un sujet familier en langue claire.',
+    production: 'Raconter un évènement et justifier brièvement une opinion en reliant des phrases simples.',
+    interaction: 'Prendre des initiatives dans un échange familier, faire préciser et résumer des informations pour un pair.'
+  },
   B1: {
     reception: 'Comprendre les points principaux et les détails descriptifs d’un texte factuel ou d’une intervention en langue courante.',
     production: 'Raconter un évènement, exprimer un sentiment et en expliquer les raisons.',
@@ -64,8 +85,19 @@ const outcomes = {
     reception: 'Distinguer les idées principales des détails qui les étayent dans une présentation ou un texte sur un sujet familier.',
     production: 'Développer un récit précis, expliciter son ressenti et justifier un point de vue avec des exemples.',
     interaction: 'Engager et relancer une conversation, réagir à un avis et faciliter la compréhension entre interlocuteurs.'
+  },
+  B2: {
+    reception: 'Suivre un document complexe sur un sujet assez familier, distinguer faits et points de vue, repérer le ton, l’intention et la structure de l’argumentation.',
+    production: 'Développer une argumentation claire, détaillée et cohérente, hiérarchiser les preuves et adapter son propos au public.',
+    interaction: 'Réagir avec précision aux arguments d’autrui, relancer spontanément un échange et synthétiser des points de vue issus de plusieurs sources.'
   }
 }
+
+const programmes = {
+  seconde: { axes: seconde, levels: { LVA: 'B1+', LVB: 'A2+', LVC: 'A1+' }, page: 6, activities: 8, lvc: 16 },
+  premiere: { axes: premiere, levels: { LVA: 'B1+', LVB: 'B1', LVC: 'A2' }, page: 20, activities: 21, lvc: 29 },
+  terminale: { axes: terminale, levels: { LVA: 'B2', LVB: 'B1', LVC: 'A2+ / B1' }, page: 33, activities: 35, lvc: 35 }
+} as const
 
 export const effectiveFrom = (grade: Grade) => grade === 'seconde' ? 2025 : 2026
 export const yearLabel = (year: number) => `${year}–${year + 1}`
@@ -78,22 +110,24 @@ export function defaultProfile(date = new Date()) {
 }
 
 export function curriculum({ grade, language, year }: Pick<ReturnType<typeof defaultProfile>, 'grade' | 'language' | 'year'>) {
-  const tech = grade === 'technologique'
-  const second = grade === 'seconde'
-  const levels: Record<Language, keyof typeof outcomes> = second
-    ? { LVA: 'B1+', LVB: 'A2+', LVC: 'A1+' }
-    : { LVA: 'B1+', LVB: 'B1', LVC: 'A2' }
-  const lvc = language === 'LVC'
+  const level = gradeLevel(grade)
+  const tech = grade !== level
+  const { axes, levels, page, activities, lvc } = programmes[level]
+  const target = levels[language]
   return {
     subject: 'Anglais · Lycée général et technologique · Hors spécialité',
-    grade: gradeName[grade], year: yearLabel(year), language, levels, target: levels[language],
-    targetNote: 'Cible de fin d’année. Le signe + indique que le niveau supérieur est atteint dans au moins une activité langagière.',
+    grade: gradeName[grade], year: yearLabel(year), language, levels, target,
+    targetNote: target === 'A2+ / B1'
+      ? 'Cible de fin d’année en LVC : le niveau B1 est visé au moins partiellement selon les activités langagières.'
+      : target.endsWith('+')
+        ? 'Cible de fin d’année. Le signe + indique que le niveau supérieur est atteint dans au moins une activité langagière.'
+        : 'Cible de fin d’année. Adaptez les objectifs de chaque séquence à la progression de la classe.',
     effectiveFrom: effectiveFrom(grade),
-    checkedOn: '2026-12-13',
-    annex: `${references[1].url}#page=${second ? 6 : 20}`,
-    outcomes: outcomes[levels[language]],
-    outcomesSource: `${references[1].url}#page=${second ? lvc ? 16 : 8 : lvc ? 29 : 21}`,
-    axes: (second ? seconde : premiere).map((axis, index) => ({ number: index + 1, ...axis })),
+    checkedOn: '2026-12-14',
+    annex: `${references[1].url}#page=${page}`,
+    outcomes: outcomes[target],
+    outcomesSource: `${references[1].url}#page=${language === 'LVC' ? lvc : activities}`,
+    axes: axes.map((axis, index) => ({ number: index + 1, ...axis })),
     requiredAxes: tech ? 3 : 5,
     axisSixRequired: !tech,
     annualRule: tech

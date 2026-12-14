@@ -514,7 +514,7 @@ body { margin: 0; }
     & .home h1 { font-size: 37px; }
     & .home em { display: block; }
     & .home .intro { max-width: 290px; }
-    & .home .profile-controls .picker { flex: 1; justify-content: center; min-width: 0; padding: 0 4px; gap: 2px; font-size: 11.5px; }
+    & .home .profile-controls .picker { flex: auto; justify-content: center; min-width: 0; padding: 0 4px; gap: 2px; font-size: 11.5px; }
     & .home .profile-controls .picker svg:not(:last-of-type) { display: none; }
     & .home .ideas .idea span { font-size: 11px; }
     & .home .ideas .idea b { font-size: 18px; }
@@ -529,7 +529,7 @@ body { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .studio * { transition: none !important; animation: none !important; }
 }
-@media (max-width: 350px) {
+@media (max-width: 360px) {
   .studio .home-wrap { padding-inline: 12px; }
   .studio .home .profile-controls { gap: 4px; }
   .studio .home .profile-controls .picker { font-size: 11px; padding: 0 3px; }

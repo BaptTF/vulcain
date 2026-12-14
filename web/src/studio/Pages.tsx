@@ -26,7 +26,7 @@ export function Library({ items, open, archive, create }: {
             <div className="source-icon"><BookOpen /></div>
             <div>
               <strong>{item.title}</strong>
-              <small>{gradeName[item.profile.grade]} {item.profile.language} {item.profile.group} · {sessionCount(item.profile.count)} · {new Date(item.updated).toLocaleDateString('fr-FR')}</small>
+              <small>{gradeName[item.profile.grade]} {item.profile.language} {item.profile.group} · {curriculum(item.profile).target} · {sessionCount(item.profile.count)} · {new Date(item.updated).toLocaleDateString('fr-FR')}</small>
             </div>
             <span className="stage-badge">{item.stage}</span>
             <ArrowUpRight size={18} />
@@ -45,8 +45,9 @@ export function Library({ items, open, archive, create }: {
   )
 }
 
-export function ProgrammePage({ workspace, initial, prepare }: { workspace: string; initial: Profile; prepare: (p: Profile, text: string) => void }) {
-  const [profile, set] = useState(initial)
+export function ProgrammePage({ workspace, profile, set, prepare }: {
+  workspace: string; profile: Profile; set: (p: Profile) => void; prepare: (p: Profile, text: string) => void
+}) {
   const [data, setData] = useState<Programme>()
   const [error, setError] = useState('')
   const guide = curriculum(profile)

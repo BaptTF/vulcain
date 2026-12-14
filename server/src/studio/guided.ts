@@ -1,18 +1,27 @@
 import type { Course, Lesson, LessonDetails, Plan, Profile, Support } from './contract.js'
-import { curriculum, gradeName, type Skill } from './curriculum.js'
+import { curriculum, gradeLevel, gradeName, type Skill } from './curriculum.js'
 import { fold, topicFor } from './topics.js'
 
 const lessonNumbers = ['une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix']
 
-export function detectProfile(text: string): Partial<Profile> {
+export function detectProfile(text: string, currentGrade?: Profile['grade']): Partial<Profile> {
   const words = fold(text)
   const result: Partial<Profile> = {}
-  const classes = words.replace(/\b(premieres?|1ere|1re|secondes?|2n?des?) (?=seance|activite|etape|fois|partie|idee|question|personne|guerre)/g, '')
-  if (/\b(technologique|techno|stmg|sti2d|st2s|stl|std2a)\b/.test(words)) result.grade = 'technologique'
+  const classes = words
+    .replace(/\b(premieres?|1ere|1re|secondes?|2n?des?) (?=seance|activite|etape|fois|partie|idee|question|personne|guerre)/g, '')
+    .replace(/\b(tache|activite|evaluation|production|phase|etape)s? terminales?\b/g, '')
+  const series = classes.match(/\b(t?)(?:stmg|sti2d|st2s|stl|std2a|sthr|s2tmd|stav)\b/)
+  const tech = series || /\b(technologique|techno)\b/.test(classes)
+  const audience = classes.replace(/\b(support|document|texte|extrait|video|audio)s? (de |en )?(niveau )?b2\b/g, '')
+  const b2 = /(?:^|\b(niveau|cecrl|sequence|cours|classe|groupe|objectif|mes|en|terminales?|tles?) )b2\b/.test(audience)
+  if (series?.[1] || /\b(terminales?|tles?)\b/.test(classes)) result.grade = tech ? 'terminale_technologique' : 'terminale'
+  else if (tech) result.grade = 'technologique'
   else if (/\b(premieres?|1ere|1re)\b/.test(classes)) result.grade = 'premiere'
   else if (/\b2n?des?\b|(?:^|\b(?:en|de|pour|niveau|classe|mes|les|des|aux|nos) )secondes?\b/.test(classes)) result.grade = 'seconde'
+  else if (b2) result.grade = currentGrade && gradeLevel(currentGrade) !== currentGrade ? 'terminale_technologique' : 'terminale'
   const rank = words.match(/\blv ?([abc])\b/)
   if (rank) result.language = `LV${rank[1].toUpperCase()}` as Profile['language']
+  else if (b2 && result.grade && gradeLevel(result.grade) === 'terminale') result.language = 'LVA'
   for (const [, word] of words.matchAll(/\b(10|[1-9]|[a-z]+) seances?\b(?! par\b)/g)) {
     const count = Number(word) || lessonNumbers.indexOf(word) + 1
     if (count) result.count = count
@@ -40,7 +49,7 @@ function project(messages: string[], fallback: string) {
     const selected = choices.find(([pattern]) => pattern.test(words))
     if (selected) return { task: selected[1], skill: selected[2] }
   }
-  const skill: Skill = /meeting|interview/i.test(fallback) ? 'EOI' : /rewrite|labels|panel|captions/i.test(fallback) ? 'EE' : 'EOC'
+  const skill: Skill = /meeting|interview/i.test(fallback) ? 'EOI' : /write|labels|panel|captions/i.test(fallback) ? 'EE' : 'EOC'
   return { task: fallback, skill }
 }
 
@@ -86,7 +95,7 @@ export function guidedPlan(course: Course, instruction = ''): Plan {
   const { title, profile, brief, messages } = course
   const guide = curriculum(profile)
   const topic = topicFor(`${title} ${brief}`)
-  const axis = topic?.axes[profile.grade === 'seconde' ? 0 : 1] ?? 1
+  const axis = topic?.axes[gradeLevel(profile.grade)] ?? 1
   const latest = [instruction, ...messages.filter(m => m.role === 'user').reverse().map(m => m.text), brief]
   const matched = topic && topic.sources.slice(0, 2).every(id => course.supports.some(s => s.id === id))
   const fallback = matched ? topic.task : `Present “${title}” at your school’s English club. Select two pieces of evidence and explain how they have changed your point of view.`
@@ -101,7 +110,12 @@ export function guidedPlan(course: Course, instruction = ''): Plan {
   }
   const namedAxis = latest.map(t => fold(t).match(/\baxe ([1-6])\b/)).find(Boolean)
   if (namedAxis) result.angles[0].axis = +namedAxis[1]
-  if (guide.target.startsWith('A')) {
+  if (guide.target === 'B2') {
+    result.grammar += ' Introduire une concession avec although ou even if, puis préciser la portée de son argument.'
+    result.finalTask += ' Weigh the evidence, address a counterargument and explain how it affects your conclusion.'
+  } else if (guide.target === 'A2+ / B1') {
+    result.finalTask += ' Link your ideas with a reason and an example. Rephrase one point for a classmate.'
+  } else if (guide.target.startsWith('A')) {
     result.vocabulary = result.vocabulary.split(',').slice(0, 4).join(',')
     result.grammar = 'Relier des phrases courtes avec and, but et because. Poser une question simple à un pair.'
     result.finalTask += ' Use short sentences and the word bank.'
@@ -130,7 +144,15 @@ export function guidedReply(course: Course, message: string) {
 }
 
 export function guidedDetails(course: Course, plan: Plan): LessonDetails {
-  const basic = curriculum(course.profile).target.startsWith('A')
+  const { target } = curriculum(course.profile)
+  const basic = target.startsWith('A')
+  const advanced = target === 'B2'
+  const frames = advanced
+    ? ['The author implies …, as shown by …', 'Whereas … stresses …, … downplays …', 'Admittedly …, yet the evidence suggests …']
+    : ['I can see … / I think … because …', 'According to …, … / This suggests …', 'I agree with …, but … / In contrast, …']
+  const coherence = advanced
+    ? 'Hiérarchiser les arguments, reformuler une objection et y répondre en nuançant sa conclusion.'
+    : basic ? 'Relier des énoncés simples et compréhensibles avec and, but ou because.' : 'Articuler le propos, développer un exemple et nuancer un point de vue.'
   const count = plan.lessons.length
   return {
     lessons: plan.lessons.map((lesson, i) => {
@@ -164,7 +186,6 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
         ? 'Outline your final project. Link two points to specific clues. Test your first version with a partner and improve one transition.'
         : practice[i] ?? 'Read your partner’s draft. Name a strength and suggest a more precise phrase.'
       const instructions = final ? `${prompt ? `${prompt} ` : ''}${plan.finalTask}` : prompt || task
-      const frames = ['I can see … / I think … because …', 'According to …, … / This suggests …', 'I agree with …, but … / In contrast, …']
       return {
         starter: final && i > 0 ? 'Annoncer les critères. En binôme, donner un argument et nommer la source qui permet de l’étayer.' : starters[i % starters.length],
         steps: source?.note ?? (final ? 'Distribuer la grille de réussite. Prévoir un premier essai puis une reprise après retour d’un pair.' : 'Attribuer les rôles de rapporteur et de vérificateur. Les inverser pour la deuxième proposition.'),
@@ -180,7 +201,7 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
     criteria: [
       `Respecter le format, le destinataire et répondre à « ${plan.question} ».`,
       'Appuyer la réponse sur des indices précis, sourcés et replacés dans leur contexte culturel.',
-      basic ? 'Relier des énoncés simples et compréhensibles avec and, but ou because.' : 'Articuler le propos, développer un exemple et nuancer un point de vue.',
+      coherence,
       `Réinvestir le lexique et les formes travaillées. ${plan.lessons.at(-1)?.skills.includes('EE') ? 'Soigner la lisibilité, la ponctuation et les accords.' : 'Rendre le message intelligible par le rythme et l’accentuation.'}`
     ]
   }

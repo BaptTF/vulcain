@@ -1,11 +1,11 @@
-import type { Grade } from './curriculum.js'
+import type { Grade, gradeLevel } from './curriculum.js'
 
 export interface Topic {
   id: string
   title: string
   grade: Grade
   count: number
-  axes: [number, number]
+  axes: Record<ReturnType<typeof gradeLevel>, number>
   keywords: string
   focus: string
   question: string
@@ -18,7 +18,7 @@ export interface Topic {
 
 export const topics: Topic[] = [
   {
-    id: 'liberty', title: 'The American Dream', grade: 'premiere', count: 5, axes: [3, 6],
+    id: 'liberty', title: 'The American Dream', grade: 'premiere', count: 5, axes: { seconde: 3, premiere: 6, terminale: 3 },
     keywords: 'american dream|rêve américain|ellis island|immigration américaine|liberty|new york|immigration aux états-unis|lazarus',
     focus: 'De la promesse d’accueil de la statue de la Liberté à l’arrivée des migrants à Ellis Island',
     question: 'Did the golden door open for everyone?',
@@ -29,7 +29,7 @@ export const topics: Topic[] = [
     sources: ['ellis', 'colossus', 'immigrant', 'vidmar']
   },
   {
-    id: 'london', title: 'London on the Move', grade: 'seconde', count: 4, axes: [4, 5],
+    id: 'london', title: 'London on the Move', grade: 'seconde', count: 4, axes: { seconde: 4, premiere: 5, terminale: 1 },
     keywords: 'london|londres|tfl|transports|bus|mobilité|ville durable|sustainable cities|tube map',
     focus: 'Les transports londoniens, entre qualité de l’air et accès aux quartiers périphériques',
     question: 'Can London go green without leaving anyone behind?',
@@ -40,7 +40,7 @@ export const topics: Topic[] = [
     sources: ['tube', 'buses', 'outer']
   },
   {
-    id: 'yosemite', title: 'Into the Wild', grade: 'premiere', count: 4, axes: [4, 5],
+    id: 'yosemite', title: 'Into the Wild', grade: 'premiere', count: 4, axes: { seconde: 4, premiere: 5, terminale: 1 },
     keywords: 'into the wild|yosemite|national parks|national park|parcs nationaux|tourisme|surtourisme|wilderness|nature|environnement|wildlife',
     focus: 'Le parc de Yosemite face à la surfréquentation : accueillir ou préserver ?',
     question: 'Should we limit access to Yosemite to protect it?',
@@ -51,7 +51,7 @@ export const topics: Topic[] = [
     sources: ['traffic', 'park', 'wildlife']
   },
   {
-    id: 'windrush', title: 'Voices of Windrush', grade: 'premiere', count: 4, axes: [6, 1],
+    id: 'windrush', title: 'Voices of Windrush', grade: 'premiere', count: 4, axes: { seconde: 6, premiere: 1, terminale: 2 },
     keywords: 'windrush|caribbean|caraïbes|british identity|diaspora|jamaica|royaume-uni|migration britannique',
     focus: 'La génération Windrush et la mémoire des migrations caribéennes au Royaume-Uni',
     question: 'Whose stories do passenger lists leave out?',
@@ -62,7 +62,7 @@ export const topics: Topic[] = [
     sources: ['windrush', 'dorothy']
   },
   {
-    id: 'space', title: 'A Planet in Focus', grade: 'premiere', count: 3, axes: [4, 4],
+    id: 'space', title: 'A Planet in Focus', grade: 'premiere', count: 3, axes: { seconde: 4, premiere: 4, terminale: 4 },
     keywords: 'earthrise|apollo|lune|moon|espace|nasa|space race|exploration spatiale|space exploration|space travel',
     focus: 'Apollo 8 : la portée scientifique et écologique de la photographie Earthrise',
     question: 'How did a journey to the Moon change the way we see Earth?',
@@ -73,7 +73,7 @@ export const topics: Topic[] = [
     sources: ['earthrise', 'transcript']
   },
   {
-    id: 'rights', title: 'Voices for Equality', grade: 'premiere', count: 5, axes: [3, 2],
+    id: 'rights', title: 'Voices for Equality', grade: 'premiere', count: 5, axes: { seconde: 3, premiere: 2, terminale: 2 },
     keywords: 'civil rights|ségrégation|martin luther king|mlk|droits civiques|segregation|discriminations|racial equality|black history|brown v',
     focus: 'De Brown v. Board of Education à la marche sur Washington : justice et mobilisation aux États-Unis',
     question: 'Is changing the law enough to change society?',
@@ -84,7 +84,29 @@ export const topics: Topic[] = [
     sources: ['march', 'brown', 'douglass']
   },
   {
-    id: 'art', title: 'Art That Speaks Up', grade: 'premiere', count: 4, axes: [1, 3],
+    id: 'scotland', title: 'Scotland’s Choice', grade: 'terminale', count: 4, axes: { seconde: 3, premiere: 1, terminale: 6 },
+    keywords: 'scottish independence|scottish referendum|référendum écossais|indépendance de l’écosse|indépendance écossaise|un royaume toujours uni|royaume-uni et ses nations|écosse|scotland',
+    focus: 'Le référendum écossais de 2014 : deux gouvernements, deux définitions de l’intérêt commun',
+    question: 'Who speaks for Scotland when two governments say “we”?',
+    task: 'Host a radio interview on the eve of the 2014 referendum. Put the same question to both campaigns, then summarise where their views diverge.',
+    vocabulary: 'devolution, a referendum, self-government, to pool resources, to pledge, uncertainty',
+    grammar: 'Distinguer promesses et hypothèses avec will, would et might ; attribuer un argument au discours indirect.',
+    pronunciation: 'Accentuer les pronoms we, our et they pour faire entendre les changements de point de vue.',
+    sources: ['scotland-future', 'uk-together']
+  },
+  {
+    id: 'literacy', title: 'Who Wrote This?', grade: 'terminale', count: 4, axes: { seconde: 4, premiere: 4, terminale: 5 },
+    keywords: 'intelligence artificielle|ia générative|ia à l’école|generative ai|ai in education|artificial intelligence|chatgpt|ia et éducation',
+    focus: 'Écrire avec une IA à l’école en Angleterre : confronter les usages déclarés par les jeunes aux recommandations institutionnelles',
+    question: 'Where should schools draw the line between getting help and giving away authorship?',
+    task: 'Write a column for a school magazine in England. Recommend a rule for using AI in writing assignments, drawing on the survey and the guidance.',
+    vocabulary: 'authorship, feedback, to draft, to disclose, a finding, a safeguard, to overstate',
+    grammar: 'Nuancer une généralisation avec tend to, may et appear to ; opposer corrélation et causalité.',
+    pronunciation: 'Distinguer les accents de mot de SURvey (nom) et surVEY (verbe) ; lire les pourcentages à voix haute.',
+    sources: ['literacy-survey', 'education-guidance']
+  },
+  {
+    id: 'art', title: 'Art That Speaks Up', grade: 'premiere', count: 4, axes: { seconde: 1, premiere: 3, terminale: 4 },
     keywords: 'banksy|street art|art urbain|art et pouvoir|activism|art engagé|migrant mother|dorothea lange|photojournalisme|resistance',
     focus: 'Les codes du musée détournés à Bristol et le pouvoir du regard dans la photographie américaine',
     question: 'When does a work of art become a form of protest?',
@@ -95,7 +117,7 @@ export const topics: Topic[] = [
     sources: ['banksy', 'migrant', 'douglass']
   },
   {
-    id: 'wonderland', title: 'Down the Rabbit-Hole', grade: 'seconde', count: 3, axes: [5, 3],
+    id: 'wonderland', title: 'Down the Rabbit-Hole', grade: 'seconde', count: 3, axes: { seconde: 5, premiere: 3, terminale: 3 },
     keywords: 'alice|wonderland|conte|fairy tale|réécriture|littérature|lewis carroll|retelling|rabbit hole',
     focus: 'La réécriture de l’entrée d’Alice au pays des merveilles dans l’Angleterre d’aujourd’hui',
     question: 'What would make a teenager follow the White Rabbit today?',
@@ -106,7 +128,7 @@ export const topics: Topic[] = [
     sources: ['alice']
   },
   {
-    id: 'family', title: 'Family Stories', grade: 'seconde', count: 3, axes: [2, 1],
+    id: 'family', title: 'Family Stories', grade: 'seconde', count: 3, axes: { seconde: 2, premiere: 1, terminale: 2 },
     keywords: 'family|famille|grandmother|générations|grand-mère|storycorps|traditions|transmission',
     focus: 'Les recettes transmises entre générations dans les récits de familles américaines',
     question: 'Can a recipe tell a family’s story?',
@@ -117,7 +139,7 @@ export const topics: Topic[] = [
     sources: ['kitchen', 'vidmar']
   },
   {
-    id: 'portraits', title: 'Picture Yourself', grade: 'seconde', count: 3, axes: [1, 3],
+    id: 'portraits', title: 'Picture Yourself', grade: 'seconde', count: 3, axes: { seconde: 1, premiere: 3, terminale: 1 },
     keywords: 'selfie|portraits|portrait|représentation de soi|self-image|identity|photography|photographie|stéréotypes|douglass',
     focus: 'Frederick Douglass et la maîtrise de sa propre représentation dans l’Amérique du XIXe siècle',
     question: 'Can a portrait challenge a stereotype?',
@@ -128,7 +150,7 @@ export const topics: Topic[] = [
     sources: ['douglass', 'migrant']
   },
   {
-    id: 'commonwealth', title: 'Reinventing the Commonwealth', grade: 'seconde', count: 4, axes: [6, 1],
+    id: 'commonwealth', title: 'Reinventing the Commonwealth', grade: 'seconde', count: 4, axes: { seconde: 6, premiere: 1, terminale: 2 },
     keywords: 'commonwealth|india|indépendances|empire britannique|british empire|decolonisation|décolonisation|inde',
     focus: 'L’Inde et la déclaration de Londres de 1949 : appartenir sans prêter allégeance',
     question: 'Can countries share a past without sharing a monarch?',

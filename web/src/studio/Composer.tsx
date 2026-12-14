@@ -1,7 +1,9 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, X } from 'lucide-react'
-import { gradeName, sessionCount, type Profile, type Support, type Topic } from './api'
+import { gradeLevel, gradeName, sessionCount, type Profile, type Support, type Topic } from './api'
 import { counts, gradeOptions, LanguagePick, Picker, withGrade } from './Controls'
+
+const compactGrade = { ...gradeName, technologique: '1re techno', terminale_technologique: 'Tle techno' }
 
 interface Props {
   value: string
@@ -52,7 +54,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
         </button>
         {setProfile && <div className="profile-controls">
           <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options={gradeOptions} onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
-            {profile.grade === 'technologique' ? '1re techno' : gradeName[profile.grade]}
+            {compactGrade[profile.grade]}
           </Picker>
           <LanguagePick profile={profile} set={setProfile} />
           <Picker icon={Clock3} label="Nombre de séances" value={String(profile.count)} options={counts} onChange={n => setProfile({ ...profile, count: +n })} />
@@ -80,7 +82,7 @@ export function Inspiration({ items, onPick, shuffle }: { items: Topic[]; onPick
             <div className="cover"><img src={`/art/${item.id}.svg`} alt="" /></div>
             <div className="idea-caption">
               <b>{item.title}<ArrowUpRight size={17} /></b>
-              <span>{gradeName[item.grade]}<i />Axe {item.axes[item.grade === 'seconde' ? 0 : 1]}<i />{sessionCount(item.count)}</span>
+              <span>{compactGrade[item.grade]}<i />Axe {item.axes[gradeLevel(item.grade)]}<i />{sessionCount(item.count)}</span>
             </div>
           </button>
         ))}

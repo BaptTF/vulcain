@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { searxngSearch, tavilySearch } from '../../../pi-ext/dist/providers.js'
 import { loadConfig } from '../config.js'
 import { supportSchema, type Input, type Search, type Support } from './contract.js'
+import { gradeLevel } from './curriculum.js'
 import { fold, topics, topicFor } from './topics.js'
 
 function source(id: string, title: string, publisher: string, kind: Support['kind'], level: string, url: string, note: string,
@@ -143,7 +144,31 @@ const catalogue = [
     'https://thecommonwealth.org/history',
     'Privilégier « Birth of the modern Commonwealth ». Construire une frise et repérer le point de vue institutionnel du récit des indépendances.',
     'Place 1949 on a timeline. Add an event on either side. Who tells this story and whose account could add another point of view?',
-    'L’année 1949 marque la naissance du Commonwealth moderne. Le site de l’organisation fournit un récit institutionnel, à confronter par exemple au point de vue d’un témoin indien.')
+    'L’année 1949 marque la naissance du Commonwealth moderne. Le site de l’organisation fournit un récit institutionnel, à confronter par exemple au point de vue d’un témoin indien.'),
+  source('scotland-future', 'Scotland’s Future · The case for independence', 'Scottish Government', 'Texte', 'B2',
+    'https://www.gov.scot/publications/scotlands-future/pages/4/',
+    'Dans le résumé, lire le début de « Part One » jusqu’aux trois principes. Distinguer le projet défendu avant le vote des faits établis.',
+    'Who does “we” refer to here? Choose one promise and explain how the writer links control over decisions to fairness. What would a sceptical reader ask?',
+    'Le gouvernement écossais associe la maîtrise des décisions à la démocratie et à une répartition plus juste des richesses. Le passage du futur à la promesse ne prouve pas les effets annoncés.',
+    { date: '26 novembre 2013' }),
+  source('uk-together', '1400 reasons why we’re better off together', 'George Osborne · HM Treasury', 'Texte', 'B2',
+    'https://www.gov.uk/government/speeches/chancellor-1400-reasons-why-were-better-off-together',
+    'Isoler le passage de « The UK is the greatest family » à « a leap into the unknown ». Repérer les métaphores dans cet argumentaire de campagne.',
+    'What does the family metaphor imply about the UK? Contrast the two futures Osborne describes. Rewrite one loaded expression as a neutral news headline.',
+    'L’image de la famille associe l’union à la solidarité. Le texte oppose la sécurité de l’autonomie au sein du Royaume-Uni à une indépendance présentée comme un saut dans l’inconnu.',
+    { date: '30 mai 2014' }),
+  source('literacy-survey', 'Young people’s use of generative AI in 2024', 'National Literacy Trust', 'Document', 'B2',
+    'https://literacytrust.org.uk/research-services/research-reports/children-young-people-and-teachers-use-of-generative-ai-to-support-literacy-in-2024/',
+    'Comparer les réponses des 13–18 ans dans « Key findings ». Distinguer fréquence d’utilisation, perception et effet mesuré sur les apprentissages.',
+    'How did reported use change from 2023 to 2024? Use one finding to challenge the headline “AI makes teenagers better writers”. What evidence is missing?',
+    'La part des jeunes interrogés déclarant avoir utilisé une IA passe de 37,1 % à 77,1 %. L’aide ressentie pour trouver des idées ne démontre pas une amélioration des écrits.',
+    { date: '25 juin 2024' }),
+  source('education-guidance', 'Generative artificial intelligence (AI) in education', 'Department for Education · England', 'Texte', 'B2',
+    'https://www.gov.uk/government/publications/generative-artificial-intelligence-in-education/generative-artificial-intelligence-ai-in-education',
+    'Lire « Opportunities and challenges for the education sector ». Comparer les précautions concernant les élèves et les bénéfices envisagés pour les enseignants.',
+    'Find one benefit and one risk. Which words signal uncertainty? Explain to a school council why a recommendation for teachers might not apply to pupils.',
+    'L’institution évoque un gain de temps pour les enseignants, mais souligne les limites des preuves sur l’apprentissage et les risques d’erreurs. Could et potential signalent une possibilité, pas un résultat garanti.',
+    { date: 'Mise à jour du 12 août 2025' })
 ]
 
 export function topicSupports(text: string) {
@@ -154,11 +179,11 @@ export function topicSupports(text: string) {
 export async function searchSupports({ query, grade, axis, kind, web }: Input<'search_supports'>, signal?: AbortSignal): Promise<Search> {
   const terms = fold(query ?? '').split(' ').filter(t => t.length > 1 && !['the', 'of', 'les', 'des', 'le', 'la', 'du', 'de', 'en', 'un', 'une', 'sur'].includes(t))
   const related = topicFor(query ?? '')
-  const matching = topics.filter(t => !axis || (grade ? t.axes[grade === 'seconde' ? 0 : 1] === axis : t.axes.includes(axis)))
+  const matching = topics.filter(t => !axis || (grade ? t.axes[gradeLevel(grade)] === axis : Object.values(t.axes).includes(axis)))
   const results = catalogue
     .filter(s => (!kind || kind === s.kind) && matching.some(t => t.sources.includes(s.id)))
     .map(s => {
-      const text = fold(`${s.title} ${s.publisher} ${s.note} ${s.date ?? ''} ${s.studentPrompt}`)
+      const text = fold(`${s.title} ${s.publisher} ${s.level ?? ''} ${s.note} ${s.date ?? ''} ${s.studentPrompt}`)
       const score = terms.filter(t => text.includes(t)).length + (related?.sources.includes(s.id) ? terms.length + 1 : 0)
       return { s, score }
     })
