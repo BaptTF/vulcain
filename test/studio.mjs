@@ -17,6 +17,7 @@ import { detectProfile, guidedPlan, guidedDetails, shortTitle } from '../server/
 import { ideasFor } from '../server/dist/studio/topics.js'
 import { topicSupports } from '../server/dist/studio/supports.js'
 import { extractPage } from '../server/dist/studio/read-page.js'
+import { checkLinks } from './links.mjs'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-studio-test-'))
 const token = randomUUID()
@@ -420,6 +421,7 @@ try {
   assert.match(page.text, /Recording/)
   assert.doesNotMatch(page.text, /hidden|Menu/)
   assert.equal((await api('read_page', { url: 'http://example.org' })).statusCode, 400)
+  await checkLinks(api, web, url => call(http, 'read_page', { url }), workspaces[0].path)
   const alone = await call(http, 'create_course', { workspace, brief: 'Terminale, une séance sans document sur les rumeurs', supports: [] })
   const solo = await call(http, 'plan_course', ref(alone))
   assert.match(solo.plan.lessons[0].input, /[a-z]{3,}/i)
@@ -510,6 +512,23 @@ try {
   assert.match(context, /Le Royaume-Uni et ses nations/)
   assert.match(context, /B2/)
   assert.doesNotMatch(context, /Les aires anglophones américaines/)
+  const unit = await call(http, 'create_course', {
+    workspace, brief: 'Garde les supports de chaque page ensemble, en deux séances.',
+    supports: [...manual.map(s => ({ ...s, sourceText: `Public caption for ${s.title}` })),
+      { ...manual[2], id: 'closing', title: 'Last article', locator: 'p. 85' }]
+  })
+  replies.push(JSON.stringify({ ...ordered.plan, lessons: ['page-1', 'page-2'].map(supportId => ({
+    ...first, skills: ['EOI'], supportId, additionalSupportIds: []
+  })) }))
+  const grouped = await call(http, 'plan_course', { ...ref(unit), engine: 'model' })
+  const sourceContext = JSON.parse(requests.at(-1).messages.at(-1).content)
+  assert.deepEqual(sourceContext.supports.map(s => s.id), ['page-1', 'page-2'])
+  assert.deepEqual(sourceContext.supports[0].items.map(s => s.kind), ['Vidéo', 'Vidéo', 'Texte'])
+  assert.equal(sourceContext.supports[0].items[2].sourceText, 'Public caption for Story')
+  assert.equal(grouped.plan.lessons[0].supportId, 'manual-0')
+  assert.deepEqual(grouped.plan.lessons[0].additionalSupportIds, ['manual-1', 'manual-2'])
+  assert.deepEqual(grouped.plan.lessons[0].skills, ['CO', 'CE', 'EOI'])
+  assert.equal(grouped.plan.lessons[1].supportId, 'closing')
   const modelPlan = { ...plan, question: 'Who could cross the threshold?' }
   replies.push('```json\n' + JSON.stringify(modelPlan) + '\n```')
   const proposed = await call(http, 'plan_course', { ...ref(conversation), engine: 'model' })

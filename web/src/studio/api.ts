@@ -1,9 +1,9 @@
 import { req } from '../api'
 import type { Action, Course, Input, Results } from '../../../server/src/studio/contract'
 
-export type { Action, Copies, Course, Generation, Input, Lesson, Plan, Profile, Report, Results, Search, Summary, Support } from '../../../server/src/studio/contract'
+export type { Action, Copies, Course, Generation, Input, Lesson, LinkChoice, PageMarker, Plan, Profile, PublicPage, Report, Results, Search, Summary, Support } from '../../../server/src/studio/contract'
 export * from '../../../server/src/studio/curriculum'
-export { materials, references, supportIds } from '../../../server/src/studio/materials'
+export { materials, pdfPage, references, supportIds } from '../../../server/src/studio/materials'
 export { ideasFor, fold, type Topic } from '../../../server/src/studio/topics'
 export { detectProfile } from '../../../server/src/studio/guided'
 

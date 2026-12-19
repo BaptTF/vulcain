@@ -26,11 +26,13 @@ export function validateProfile({ grade, year, language }: Course['profile']) {
   if (year < start) throw new StudioError(400, `Le programme de ${gradeName[grade].toLowerCase()} présenté ici s’applique à partir de la rentrée ${start}.`)
 }
 
+const fileTitle = (title: string) => title.replace(/[^\p{Letter}\p{Number} -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 48)
+
 export function exportDocuments(db: CourseStore, workspace: string, course: Course, format: Input<'export_documents'>['format'] = 'markdown'): Copies {
   const { documents } = course
   if (!documents || course.outdated) throw new StudioError(409, 'Construisez des fiches à jour avant de les copier.')
   const ws = { name: workspace, root: db.root(workspace) }
-  const title = course.title.replace(/[^\p{Letter}\p{Number} -]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 48)
+  const title = fileTitle(course.title)
   const copies = docKinds.map(kind => ({
     kind, filename: copyName(kind, format === 'docx' ? 'docx' : 'md'),
     data: format === 'docx' ? wordDocument(documents[kind], kind) : documents[kind]
@@ -52,6 +54,14 @@ export function summary(course: Course): Summary {
     axes: plan?.angles.map(a => a.axis) ?? [],
     stage: documents && !outdated ? 'Cours' : plan ? 'Plan' : 'Discussion'
   }
+}
+
+export async function savePdf(root: string, workspace: string, title: string, file: Buffer) {
+  const filename = `${fileTitle(title) || 'Document'} - ${randomUUID()}.pdf`
+  const target = resolveInWorkspace({ root, name: workspace, private: true }, filename)
+  await fs.promises.writeFile(target, file, { flag: 'wx', mode: 0o600 })
+  annotate({ bytes: file.length, format: 'pdf', file_ref: reference(target) })
+  return filename
 }
 
 export class CourseStore {

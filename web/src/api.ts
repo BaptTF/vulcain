@@ -12,7 +12,7 @@ export interface TreeEntry {
   type: 'file' | 'dir'
 }
 
-export async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function request(url: string, init?: RequestInit) {
   const headers = new Headers(init?.headers)
   if (init?.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json')
@@ -27,6 +27,12 @@ export async function req<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {}
     throw new Error(withReference(msg, id))
   }
+  return res
+}
+
+export async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await request(url, init)
+  const id = res.headers.get('x-request-id')
   const ct = res.headers.get('content-type') ?? ''
   if (ct.includes('application/json')) {
     const body = await res.json()

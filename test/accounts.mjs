@@ -13,6 +13,7 @@ import { PiChatBackend } from '../server/dist/chat.js'
 import { loadConfig } from '../server/dist/config.js'
 import { createLog } from '../server/dist/logging.js'
 import { syncPiModels } from '../server/dist/pisync.js'
+import { withPublicFiles } from './links.mjs'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-identities-'))
 process.env.VULCAIN_HOME = home
@@ -152,6 +153,14 @@ try {
   console.log('PASS OIDC discovery, PKCE, signed identity, separate accounts and preferences')
 
   const workspace = 'Notes'
+  await withPublicFiles(async () => {
+    const args = { workspace, url: 'https://example.org/lesson', confirmed: true }
+    await a.request('/api/studio/save_pdf', { ...args, workspace: 'Shared' }, 'POST', 404)
+    const copy = await a.request('/api/studio/save_pdf', args)
+    const download = `/api/fs/file?ws=Notes&path=${encodeURIComponent(copy.path)}`
+    assert.match(await a.request(download), /^%PDF-/)
+    await b.request(download, undefined, 'GET', 404)
+  })
   const file = '/api/fs/file?ws=Notes&path=lesson.md'
   const get = '/api/studio/get_course'
   const chat = { workspace, sessionId: 'shared-name', messages: [{ role: 'user', content: 'A lesson on London' }] }
@@ -163,13 +172,16 @@ try {
   const note = { ws: workspace, path: 'lesson.md', content: 'Private notes' }
   await a.request('/api/fs/file', note, 'PUT')
   await b.request(file, undefined, 'GET', 404)
-  const course = await a.request('/api/studio/create_course', { workspace, brief: 'Terminale LVA sur Londres' })
+  const course = await a.request('/api/studio/create_course', { workspace, brief: 'Terminale LVA sur Londres', supports: [{
+    id: 'london', kind: 'Document', title: 'London', publisher: 'Walks', note: 'Test PDF', url: 'https://example.org/lesson', sourceText: 'Private context from PDF'
+  }] })
   await b.request(get, { workspace, id: course.id }, 'POST', 404)
   const ref = { workspace, id: course.id, revision: course.revision }
   await b.request('/api/studio/update_course', { ...ref, title: 'Other account' }, 'POST', 404)
   const plan = await a.request('/api/studio/plan_course', ref)
   await b.request('/api/studio/preview_plan', { ...ref, revision: plan.revision }, 'POST', 404)
   const built = await a.request('/api/studio/build_course', { ...ref, revision: plan.revision, confirmed: true })
+  assert.doesNotMatch(built.documents.student, /Private context from PDF/)
   const exportArgs = { ...ref, revision: built.revision, confirmed: true }
   await b.request('/api/studio/export_documents', exportArgs, 'POST', 404)
   const copies = await a.request('/api/studio/export_documents', exportArgs)

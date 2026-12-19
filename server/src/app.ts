@@ -44,7 +44,7 @@ export async function createApp(write: Sink = defaultLog) {
   registerFsApi(app)
   registerWatchApi(app)
   registerChat(app)
-  registerStudio(app, db)
+  registerStudio(app, db, cfg.tools?.camofox)
 
   app.setErrorHandler((err, _req, reply) => {
     const code = (err as { statusCode?: number })?.statusCode

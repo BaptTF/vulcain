@@ -7,13 +7,14 @@ import WorkspaceModal from '../components/WorkspaceModal'
 import { toast, Toaster } from 'sonner'
 import { Composer, Inspiration } from './Composer'
 import { AddDocument } from './AddDocument'
-import { Settings, withGrade } from './Controls'
+import { Modal, Settings, withGrade } from './Controls'
 import { DocumentMenu, type DocumentChoice } from './DocumentMenu'
 import { DocumentsView, Markdown } from './Documents'
 import { Library, ProgrammePage } from './Pages'
 import { PlanEditor, PlanProposal, PlanView, Review } from './Plan'
 import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
 import { SourceLink, Supports } from './Supports'
+import { resolveLinks, type Question } from './linkedDocument'
 import {
   curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, maxSupports, ref, sessionCount, studio,
   docName, type Course, type DocKind, type Generation, type Profile, type Report, type Summary, type Support
@@ -49,6 +50,28 @@ function documentPrompt(items: Support[]) {
   return items.length === 1 ? `Prépare une séquence à partir de « ${items[0].title} ». ` : 'Prépare une séquence à partir des documents joints. '
 }
 
+type Choice = Question & { answer: (indexes: number[]) => void }
+
+function LinkChoice({ question, cancel }: { question: Choice; cancel: () => void }) {
+  const { title, choices, limit, answer } = question
+  const [selection, setSelection] = useState<number[]>([])
+  return <Modal title={title} close={cancel}>
+    <section className="sheet-content link-options">
+      {limit && <p>{selection.length} / {limit} sélectionnés. Les passages retenus servent à la préparation, sans être imprimés sur la fiche élève.</p>}
+      {choices.map((c, i) => limit
+        ? <label className="check-line" key={i}>
+          <input type="checkbox" checked={selection.includes(i)} disabled={!selection.includes(i) && selection.length === limit}
+            onChange={e => setSelection(e.target.checked ? [...selection, i] : selection.filter(j => j !== i))} />{c.title}
+        </label>
+        : <button type="button" className="secondary" key={i} onClick={() => answer([i])}>{c.title}</button>)}
+    </section>
+    <footer className="sheet-actions">
+      <button className="ghost" onClick={cancel}>Annuler</button>
+      {limit && <button className="primary" disabled={!selection.length} onClick={() => answer(selection)}>Continuer</button>}
+    </footer>
+  </Modal>
+}
+
 function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   workspace: string; choose: (name: string, session?: string) => void; dark: boolean; toggleTheme: () => void; focusSession?: string
 }) {
@@ -79,6 +102,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   const [document, setDocument] = useState<DocKind>('teacher')
   const [preview, setPreview] = useState<Generation>()
   const [instruction, setInstruction] = useState('')
+  const [question, setQuestion] = useState<Choice>()
   const panel = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -233,6 +257,23 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     }
   }
 
+  const ask = (question: Question, signal: AbortSignal) => new Promise<number[]>((resolve, reject) => {
+    signal.throwIfAborted()
+    const stop = () => {
+      setQuestion(undefined)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', stop, { once: true })
+    setQuestion({ ...question, answer(indexes) {
+      signal.removeEventListener('abort', stop)
+      setQuestion(undefined)
+      resolve(indexes)
+    } })
+  })
+
+  const resolve = (text: string, signal: AbortSignal) => resolveLinks(text, course?.supports ?? attachments, workspace, signal,
+    label => { if (!signal.aborted) setBusy(label) }, question => ask(question, signal))
+
   const send = async (plan: boolean, text: string) => {
     if (busy || (!text && !course)) return
     if (plan && course?.plan) {
@@ -241,20 +282,28 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     }
     close()
     setMessage('')
-    const done = await run(plan ? 'Préparation du plan…' : 'Vulcain prépare sa réponse…', async signal => {
+    const working = plan ? 'Préparation du plan…' : 'Vulcain prépare sa réponse…'
+    const done = await run(working, async signal => {
       let draft = course
+      const { added, message, warnings } = await resolve(text, signal)
+      signal.throwIfAborted()
+      setBusy(working)
       if (!draft) {
+        const all = [...attachments, ...added]
         draft = await studio('create_course', {
-          workspace, brief: text, profile, supports: attachments.length ? attachments : undefined
+          workspace, brief: message, profile, supports: all.length ? all : undefined
         }, signal)
         setCurrent(draft)
         show(draft.id, 'discussion')
         setAttachments([])
       }
-      setPending(text)
-      return plan
-        ? studio('plan_course', { ...ref(workspace, draft), engine, instruction: course ? text || undefined : undefined }, signal)
-        : studio('discuss_course', { ...ref(workspace, draft), message: text, engine, document: step === 'course' ? document : undefined }, signal)
+      setPending(message)
+      const turn = { ...ref(workspace, draft), engine, additions: course && added.length ? added : undefined }
+      const result = plan
+        ? await studio('plan_course', { ...turn, instruction: course ? message || undefined : undefined }, signal)
+        : await studio('discuss_course', { ...turn, message, document: step === 'course' ? document : undefined }, signal)
+      if (warnings.length) result.warning = [...warnings, result.warning].filter(Boolean).join(' ')
+      return result
     }, plan ? 'plan' : undefined)
     if (!done && text) setMessage(text)
   }
@@ -420,13 +469,22 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
       }} />}
       {overlay === 'replan' && course && <PlanProposal course={course} preview={preview} instruction={instruction} setInstruction={setInstruction}
         busy={busy} stop={() => action.current?.abort()} error={error} close={close}
-        request={lesson => void run('Préparation de l’aperçu…', signal => studio('preview_plan', {
-          ...ref(workspace, course), lesson, instruction: instruction.trim() || undefined, engine
-        }, signal), 'preview')}
+        request={lesson => void run('Préparation de l’aperçu…', async signal => {
+          const { added, message, warnings } = await resolve(instruction.trim(), signal)
+          signal.throwIfAborted()
+          setBusy('Préparation de l’aperçu…')
+          const result = await studio('preview_plan', {
+            ...ref(workspace, course), lesson, instruction: message || undefined, engine, additions: added.length ? added : undefined
+          }, signal)
+          if (warnings.length) result.warning = [...warnings, result.warning].filter(Boolean).join(' ')
+          return result
+        }, 'preview')}
         accept={() => preview?.plan && void run('Enregistrement du plan…', signal => studio('save_plan', {
-          ...ref(workspace, preview), plan: preview.plan!, profile: preview.profile, instruction: instruction.trim() || undefined
+          ...ref(workspace, preview), plan: preview.plan!, profile: preview.profile, instruction: preview.messages[course.messages.length]?.text,
+          additions: preview.supports.length > course.supports.length ? preview.supports.slice(course.supports.length) : undefined
         }, signal), 'plan')} />}
       {overlay === 'help' && <Help close={close} />}
+      {question && <LinkChoice question={question} cancel={() => action.current?.abort()} />}
       {overlay === 'mcp' && <Agents close={close} />}
       {!identity.user && <WorkspaceModal open={folders} onSelect={choose} onClose={() => setFolders(false)} />}
     </div>

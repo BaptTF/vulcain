@@ -3,6 +3,7 @@ import { useDropzone } from 'react-dropzone'
 import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
 import { gradeName, maxSupports, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
 import { counts, LanguagePick, Picker, withGrade } from './Controls'
+import { webLinks } from './linkedDocument'
 
 const compactGrade = { ...gradeName, technologique: '1re techno', terminale_technologique: 'Tle techno' }
 
@@ -59,6 +60,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           ? planMode ? 'Décrivez la séquence à planifier…' : 'Décrivez votre idée de cours, un thème, une envie…'
           : planMode ? 'Quelles consignes intégrer au plan ?' : 'Précisez vos idées, posez une question…'}
         onChange={e => setValue(e.target.value)} />
+      {!!webLinks(value).length && <p className="subtle link-hint">À l’envoi, Vulcain lira les liens publics et leurs PDF pour préparer le cours. Les extraits ne seront pas imprimés.</p>}
       <div className="compose-controls">
         {documentMenu}
         {setProfile && <div className="profile-controls">

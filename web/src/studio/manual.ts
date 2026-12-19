@@ -1,6 +1,6 @@
-import type { Support } from './api'
+import { maxExcerptLength, type Support } from './api'
 
-export type Marker = Pick<Support, 'kind' | 'title'> & { locator: string }
+export type Marker = Pick<Support, 'kind' | 'title' | 'url' | 'sourceText'> & { locator: string }
 
 const formats: Record<string, Support['kind']> = {
   video: 'Vidéo', audio: 'Audio', podcast: 'Audio', image: 'Image', img: 'Image', photo: 'Image',
@@ -14,16 +14,17 @@ function pageNumber(text: string) {
     ?? text.match(/\b[A-Z]{2,10}P(\d{2,4})\b/)?.[1]
 }
 
-export function detectMarkers(pages: string[]): Marker[] {
+export function detectMarkers(pages: string[], target?: number, includeContext = false): Marker[] {
   const items: Marker[] = []
   for (const [index, text] of pages.entries()) {
+    const start = items.length
     const printed = pageNumber(text)
-    const locator = printed ? `p. ${printed}` : pages.length > 1 ? `Page ${index + 1}` : ''
+    const locator = printed ? `p. ${printed}` : target || pages.length > 1 ? `Page ${target ?? index + 1}` : ''
     const lines = text.split('\n').map(line => line.trim()).filter(Boolean)
     const watch = /\bwatch (?:both |the |these )?videos?\b/i.test(text)
     const read = /\bread (?:the |this )?(?:text|article|excerpt)\b/i.test(text)
     for (const [i, line] of lines.entries()) {
-      if (items.length >= 48) return items
+      if (items.length >= 48) break
       const label = line.match(/^(?:\d+[.)]?\s*)?(vid[eé]o|audio|podcast|image|img|photo|text[e]?|article)\s*(?:\d+\s*)?[:–—-]\s*(.{1,160})$/i)
       if (label) {
         const kind = formats[label[1].toLowerCase().replace('é', 'e')]
@@ -43,6 +44,12 @@ export function detectMarkers(pages: string[]): Marker[] {
         items.push({ kind: 'Texte', title: next, locator })
       }
     }
+    if (includeContext && items.length > start) {
+      const group = items.slice(start)
+      const support = group.find(item => item.kind === 'Texte') ?? group[0]
+      support.sourceText = text.trim().slice(0, Math.floor(maxExcerptLength / pages.length))
+    }
+    if (items.length >= 48) break
   }
   return items.slice(0, 48)
 }

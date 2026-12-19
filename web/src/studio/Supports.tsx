@@ -23,12 +23,14 @@ function SourceCard({ source, selected, toggle }: { source: Support; selected: b
       <div className="source-info">
         <div className="source-details">{[source.kind, source.level, source.publisher, source.date].filter(Boolean).join(' · ')}</div>
         <h3><SourceLink source={source} /></h3>
+        {source.sourceUrl && <a href={source.sourceUrl} rel="noreferrer" target="_blank">Page d’origine <ExternalLink size={14} /></a>}
         <p>{source.note}</p>
         {source.studentPrompt && <details><summary>Consigne et corrigé indicatif</summary>
           <p lang="en">{source.studentPrompt}</p><p>{source.teacherKey}</p>
         </details>}
         {source.rights && <p className="subtle">{source.rights}</p>}
         {source.excerpt && <details><summary>Lire l’extrait</summary><p>{source.excerpt}</p></details>}
+        {source.sourceText && <details><summary>Passage de préparation · non imprimé</summary><p>{source.sourceText}</p></details>}
       </div>
       <button className="icon-button" onClick={toggle} aria-pressed={selected} aria-label={`${selected ? 'Retirer' : 'Ajouter'} ${source.title}`} title={selected ? 'Retirer du corpus' : 'Ajouter au corpus'}>
         {selected ? <Check /> : <Plus />}

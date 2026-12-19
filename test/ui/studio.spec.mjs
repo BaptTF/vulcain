@@ -69,6 +69,8 @@ try {
   const image = await sample.screenshot()
   await sample.setContent(`<img src="data:image/png;base64,${image.toString('base64')}">`)
   const scan = await sample.pdf()
+  await sample.setContent('<p style="break-after: page">An unrelated introduction.</p><p>Text: A day in Edinburgh</p><p>We left home just before sunrise.</p>')
+  const twoPages = await sample.pdf()
   await sample.close()
   for (const file of [
     { name: 'manual.pdf', mimeType: 'application/pdf', buffer: scan },
@@ -114,6 +116,7 @@ try {
   await btn('Ajouter à la sélection', dialog).click()
   await dialog.getByRole('alert').waitFor()
   await field('Adresse du support', dialog).fill('https://example.org/lesson')
+  await field('Garder uniquement le lien', dialog).check()
   await btn('Ajouter à la sélection', dialog).click()
   await dialog.getByRole('link', { name: 'example.org' }).waitFor()
   await btn('Annuler', dialog).click()
@@ -143,6 +146,140 @@ try {
   await btn('Retirer Interview').click()
   await btn('Retirer Source 3').click()
   assert.ok(await btn('Envoyer').isDisabled())
+  const scanResponse = {
+    contentType: 'application/pdf', headers: { 'x-vulcain-title': 'A%20city%20walk', 'x-vulcain-source': 'https%3A%2F%2Fexample.org%2Fpublic%2Fwalk.pdf' }, body: scan
+  }
+  const url = 'https://example.org/book'
+  const choices = [{ title: 'London walk', url: `${url}/1.pdf` }, { title: 'Dining out', url: `${url}/2.pdf` }]
+  const attempts = []
+  const links = route => {
+    const req = route.request()
+    const input = req.postDataJSON()
+    attempts.push(input.url)
+    assert.match(req.headers().accept, /application\/pdf/)
+    if (input.url === url) return route.fulfill({ json: { format: 'html', title: 'London', text: '', choices } })
+    if (input.url === choices[0].url) return route.fulfill(scanResponse)
+    if (input.url === `${url}/units`) return route.fulfill({ json: {
+      title: 'English', text: '', format: 'book',
+      choices: [{ title: 'Unit 1 · Music', url: `${url}/music` }, { title: 'Unit 9 · The city', url: `${url}/city` }]
+    } })
+    if (input.url.startsWith(`${url}/city`)) return route.fulfill({ json: {
+      title: 'The city', text: 'Teaching material', format: 'chapter',
+      markers: ['Vidéo', 'Vidéo', 'Texte'].map((kind, i) => ({
+        title: `Clip ${i + 1}`, kind, url: `${url}/page/88`, locator: 'p. 88', sourceText: 'Teacher context only'
+      }))
+    } })
+    return route.fulfill({ status: 422, json: { error: 'Aucune page accessible.' } })
+  }
+  await page.route('**/api/studio/read_page', links)
+  await addDocument()
+  await menuItem('Ajouter un lien').click()
+  await field('Adresse du support', dialog).fill(url)
+  await btn('Lire la page publique', dialog).click()
+  await btn('London walk', dialog).click()
+  await dialog.getByText(/Texte reconnu sur cet appareil/).waitFor({ timeout: 30000 })
+  assert.match(await excerpt.inputValue(), /story begins in London/i)
+  assert.equal(await field('Adresse du support', dialog).inputValue(), choices[0].url)
+  await page.route('**/api/studio/save_pdf', route => {
+    assert.deepEqual(route.request().postDataJSON(), { url: 'https://example.org/public/walk.pdf', workspace: 'Notes', confirmed: true })
+    return route.fulfill({ json: { path: 'City walk.pdf' } })
+  }, { times: 1 })
+  await btn('Enregistrer le PDF dans mes notes', dialog).click()
+  await dialog.getByText(/City walk\.pdf/).waitFor()
+  await btn('Annuler', dialog).click()
+  const draftFromLink = async () => page.evaluate(async () => (await fetch('/api/studio/get_course', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspace: 'Notes', id: location.hash.split('/')[1] })
+  })).json())
+  await field('Votre message').fill(`Prépare l’unité 9 en deux séances à partir de ${url}/units et ${url}/city?boardIndex=-1.`)
+  await btn('Mode plan').click()
+  await btn('Envoyer').click()
+  await btn('Modifier le plan').waitFor()
+  const automatic = await draftFromLink()
+  assert.deepEqual(automatic.supports.map(s => s.kind), ['Vidéo', 'Vidéo', 'Texte'])
+  assert.deepEqual(automatic.plan.lessons[0].additionalSupportIds, automatic.supports.slice(1).map(s => s.id))
+  assert.ok(automatic.supports.every(s => s.url === `${url}/page/88` && !s.excerpt && s.sourceText))
+  assert.doesNotMatch(automatic.brief, /https:|boardIndex|The city/)
+  const extraLink = 'https://example.org/revision'
+  await page.route('**/api/studio/read_page', route => {
+    assert.equal(route.request().postDataJSON().url, extraLink)
+    return route.fulfill({ json: { format: 'html', title: 'Comparing the news', text: 'Read the latest news stories with a classmate.' } })
+  }, { times: 2 })
+  await btn('Discuter avec Vulcain').click()
+  for (const action of ['Annuler', 'Appliquer la proposition']) {
+    await btn('Proposer une modification').click()
+    await field('Consigne facultative', dialog).fill(`Intègre aussi ${extraLink}`)
+    await btn('Prévisualiser', dialog).click()
+    await dialog.getByRole('link', { name: 'Comparing the news' }).first().waitFor()
+    assert.deepEqual(await draftFromLink(), automatic)
+    await btn(action, dialog).click()
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  const revised = await draftFromLink()
+  assert.equal(revised.revision, automatic.revision + 1)
+  assert.equal(revised.supports.at(-1).url, extraLink)
+  assert.doesNotMatch(revised.messages.at(-1).text, /https:/)
+  await btn('Discuter avec Vulcain').click()
+  await field('Votre message').fill(`Réutilise ${url}/city`)
+  await btn('Envoyer').click()
+  await btn('Envoyer').waitFor()
+  const reused = await draftFromLink()
+  assert.equal(reused.supports.length, revised.supports.length)
+  assert.equal(reused.messages.at(-2).text, 'Réutilise [supports 1 à 3]')
+  await btn('Fermer la discussion').click()
+  await btn('Nouvelle séquence').click()
+  await field('Votre message').fill(`Compare ces ressources : ${url}`)
+  await btn('Envoyer').click()
+  await btn('Dining out', dialog).waitFor()
+  await btn('Annuler', dialog).click()
+  assert.equal(await field('Votre message').inputValue(), `Compare ces ressources : ${url}`)
+  await field('Votre message').fill(`Utilise ${choices[0].url} pour une séance.`)
+  await btn('Envoyer').click()
+  await page.locator('.thread-sources').getByText('A city walk').waitFor({ timeout: 30000 })
+  const fromScan = await draftFromLink()
+  assert.match(fromScan.supports[0].sourceText, /story begins in London/i)
+  assert.equal(fromScan.supports[0].url, 'https://example.org/public/walk.pdf')
+  assert.equal(fromScan.supports[0].sourceUrl, choices[0].url)
+  assert.ok(!fromScan.supports[0].excerpt)
+  assert.deepEqual(attempts, [url, choices[0].url, `${url}/units`, `${url}/city`, url, choices[0].url])
+  await page.unroute('**/api/studio/read_page', links)
+  await page.route('**/api/studio/read_page', route => route.fulfill(scanResponse), { times: 1 })
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (job, ...args) {
+      if (job?.action !== 'recognize') return send.call(this, job, ...args)
+      Worker.prototype.postMessage = send
+      document.body.dataset.ocrStarted = 'true'
+    }
+  })
+  const stopped = `Analyse ${url}/slow.pdf`
+  await field('Votre message').fill(stopped)
+  await btn('Envoyer').click()
+  await page.locator('body[data-ocr-started]').waitFor({ timeout: 30000 })
+  await btn('Arrêter', page.locator('.composer')).click()
+  await btn('Envoyer').waitFor()
+  assert.equal(await field('Votre message').inputValue(), stopped)
+  assert.deepEqual(await draftFromLink(), fromScan)
+  await page.route('**/api/studio/read_page', route => route.fulfill({ contentType: 'application/pdf', body: twoPages }), { times: 1 })
+  const handout = `${url}/handout.pdf#page=2`
+  await field('Votre message').fill(`Ajoute ${handout}`)
+  await btn('Envoyer').click()
+  await page.locator('.thread-sources').getByText(/A day in Edinburgh/).waitFor()
+  await btn('Envoyer').waitFor()
+  const withPage = await draftFromLink()
+  const added = withPage.supports.at(-1)
+  assert.equal(added.url, handout)
+  assert.equal(added.locator, 'Page 2')
+  assert.match(added.sourceText, /before sunrise/)
+  assert.doesNotMatch(added.sourceText, /unrelated introduction/)
+  assert.ok(!added.excerpt)
+  assert.equal(withPage.revision, fromScan.revision + 1)
+  await field('Votre message').fill(`Rappelle-moi les supports de ${handout}`)
+  await btn('Envoyer').click()
+  await page.getByText('Rappelle-moi les supports de [support 2]', { exact: true }).waitFor()
+  await btn('Envoyer').waitFor()
+  assert.equal((await draftFromLink()).supports.length, 2)
+  await btn('Nouvelle séquence').click()
+  console.log('PASS lien dans la discussion : choix du PDF, OCR, annulation, unité et supports ordonnés')
   console.log('PASS documents : fichier vide, limite sans troncature, retrait, dépôt, lien et annulation')
   await field('Langue et cible annuelle').selectOption('LVC')
   await field('Votre message').fill('6e, séance sur le dragon gallois.')

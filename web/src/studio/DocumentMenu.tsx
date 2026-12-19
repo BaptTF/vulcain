@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, Clipboard, FolderOpen, Layers3, Link2, Plus, Upload } from 'lucide-react'
-import { maxSupports } from './api'
-import { extensions, maxFileMB } from './importDocument'
+import { maxFileMB, maxSupports } from './api'
+import { extensions } from './importDocument'
 
 export type DocumentChoice = 'notes' | 'text' | 'link' | 'references' | File[]
 

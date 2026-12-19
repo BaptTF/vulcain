@@ -7,10 +7,11 @@ import { detailSchema, inventorySchema, lessonSchema, planSchema, type Course, t
 import { curriculum, isCollege, skillName, type DocKind } from './curriculum.js'
 import { guidedDetails, guidedPlan, guidedReply } from './guided.js'
 import { guidedRevision } from './language.js'
-import { supportIds } from './materials.js'
+import { lessonSources, pageGroups, supportIds } from './materials.js'
 import { StudioError } from './store.js'
 
-type Options = { engine?: 'model' | 'guided'; signal?: AbortSignal; document?: DocKind; withKeys?: boolean }
+type PageGroup = { id: string; items: Course['supports'] }
+type Options = { engine?: 'model' | 'guided'; signal?: AbortSignal; document?: DocKind; withKeys?: boolean; groups?: PageGroup[] }
 type Completion = (instructions: string, limit: number, json?: boolean) => Promise<string>
 class InvalidCompletion extends Error {
   constructor(readonly reason: NonNullable<Fields['reason']>) { super() }
@@ -27,7 +28,7 @@ Les teacherKey sont réservés au corrigé professeur (answer). Ne les inclus ja
 Le cœur de chaque séance est l’apprentissage de l’anglais, pas la restitution d’un thème. Pars de ce que les élèves sauront dire, comprendre ou écrire en fin d’heure. Fais observer une forme en contexte, manipuler et oraliser, puis réutiliser pour communiquer avec un destinataire. Prévois une trace et un critère de réussite observable.
 Ancre les activités dans un lieu, une époque et un contexte anglophones. Différencie pour la classe et non pour un élève nommé.
 Sans document, crée de courts exemples de langue originaux, jamais attribués à une source réelle. Avec un manuel, respecte l’ordre et le format des supports ; un repère sans extrait indique seulement un titre, un type et une page. Ne suppose pas le contenu d’une vidéo, d’un lien ou d’un texte absent.
-Tu n’as ni accès au web ni aux fichiers. N’invente aucune URL, citation, durée d’extrait, donnée ou référence. Seuls les supports fournis sont exploitables, ne présume pas les avoir lus.
+Vulcain a pu lire des liens ou PDF en amont : sourceText est le passage récupéré, parfois partiel, pour préparer la séance. Exploite-le sans le recopier ; seul excerpt est imprimé. Ne prétends pas avoir lu les autres pages ni visionné les médias. N’invente aucune URL, citation, durée d’extrait, donnée ou référence.
 Ne reproduis pas d’œuvre protégée, n’ajoute pas de liens et ne demande pas de données personnelles.`
 
 function teachingLevel(profile: Course['profile']) {
@@ -42,12 +43,14 @@ function teachingLevel(profile: Course['profile']) {
 Adapter les supports à l’âge des collégiens en isolant un passage accessible. Employer uniquement les ${guide.axisLabel.toLowerCase()}s fournis pour ${guide.year}. ${guide.annualRule}`
 }
 
-function courseContext(course: Course, { document, withKeys }: Options) {
+function courseContext(course: Course, { document, withKeys, groups }: Options) {
   const { title, brief, supports, messages, plan, profile, documents } = course
+  const describe = ({ title, kind, publisher, date, locator, note, excerpt, sourceText, studentPrompt, teacherKey }: Course['supports'][number]) =>
+    ({ title, kind, publisher, date, locator, note, excerpt, sourceText, studentPrompt, teacherKey: withKeys ? teacherKey : undefined })
   return {
     title, brief, profile, plan, messages: messages.slice(-16),
-    supports: supports.map(({ id, title, kind, publisher, date, locator, note, excerpt, studentPrompt, teacherKey }) =>
-      ({ id, title, kind, publisher, date, locator, note, excerpt, studentPrompt, teacherKey: withKeys ? teacherKey : undefined })),
+    supports: groups ? groups.map(({ id, items }) => ({ id, items: items.map(describe) }))
+      : supports.map(s => ({ id: s.id, ...describe(s) })),
     fiche: document && documents ? { type: document, texte: documents[document].slice(0, 30000) } : undefined,
     programme: curriculum(profile), activites: skillName
   }
@@ -189,7 +192,10 @@ export function propose(course: Course, options: Options, lesson?: number) {
     const current = course.plan!
     return { ...current, lessons: current.lessons.map((l, i) => i + 1 === lesson ? item : l) }
   }
-  return generate(course, options, async complete => {
+  const pages = pageGroups(course.supports)
+  const groups = !course.plan && pages.some(page => page.length > 1)
+    ? pages.map((items, i) => ({ id: `page-${i + 1}`, items })) : undefined
+  return generate(course, { ...options, groups }, async complete => {
     const guide = curriculum(course.profile)
     const plan = lesson
       ? replace(await structured(complete, lessonSchema, `Révise exclusivement la séance ${lesson} selon la dernière demande du professeur et le plan. Retourne uniquement l’objet de cette séance.\n${lessonInstructions}`, 1600))
@@ -197,9 +203,21 @@ export function propose(course: Course, options: Options, lesson?: number) {
 Choisis une ou deux entrées de programme.axes (axis de 1 à ${guide.axes.length}), un objet d’étude précis par entrée, une même question. Prévoir une tâche finale actionnelle, les outils de langue et une progression jusqu’à l’évaluation.
 Les champs question, finalTask, vocabulary et les titres des séances sont destinés à la fiche élève : rédige-les uniquement en anglais, sans traduction.
 grammar, pronunciation, vocabulary : chacun une seule chaîne courte, jamais une liste JSON, 250 caractères conseillés. Ne produis pas les fiches.
-${lessonInstructions}`, 2000 + 750 * course.profile.count)
+${lessonInstructions}
+${groups ? 'Chaque identifiant page-N désigne un groupe indivisible. Exploite tous ses items dans une même séance, dans leur ordre. Parcours les groupes dans l’ordre du manuel, sans les répéter, sauf demande contraire. Tu peux réunir plusieurs groupes dans une séance. Indique dans activity comment les élèves passent d’un support au suivant.' : ''}`, 2000 + 750 * course.profile.count)
     if (plan.lessons.length !== course.profile.count) throw new InvalidCompletion('lesson_count')
     if (plan.angles.some(a => a.axis > guide.axes.length)) throw new InvalidCompletion('invalid_schema')
+    if (groups) {
+      const byId = new Map(groups.map(g => [g.id, g.items]))
+      for (const item of plan.lessons) {
+        const sources = supportIds(item).flatMap(id => {
+          const page = byId.get(id)
+          if (!page) throw new InvalidCompletion('unknown_support')
+          return page
+        })
+        Object.assign(item, lessonSources(sources, item.skills))
+      }
+    }
     if (plan.lessons.flatMap(supportIds).some(id => !course.supports.some(s => s.id === id))) throw new InvalidCompletion('unknown_support')
     if (!course.supports.length && plan.lessons.some((l, i) => (!lesson || i === lesson - 1) && !l.input)) throw new InvalidCompletion('invalid_schema')
     return plan

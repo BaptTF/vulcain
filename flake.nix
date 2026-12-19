@@ -31,6 +31,7 @@
             packages = with pkgs; [
               nodejs_22
               postgresql_18
+              poppler-utils
               python3
               gnumake
               gcc

@@ -3,6 +3,7 @@ node_modules
 dist
 **/dist
 .git
+/.local/
 *.log
 web/public/assets/*.wasm
 web/public/assets/ocr/

@@ -18,6 +18,7 @@ export const supportSchema = z.strictObject({
   title: text(250),
   publisher: text(150),
   url: publicUrl.optional(),
+  sourceUrl: publicUrl.optional(),
   kind: z.enum(media),
   level: z.string().max(40).optional(),
   note: text(1000),
@@ -26,13 +27,14 @@ export const supportSchema = z.strictObject({
   studentPrompt: text(600).optional(),
   teacherKey: text(800).optional(),
   excerpt: text(maxExcerptLength).optional(),
+  sourceText: text(maxExcerptLength).optional(),
   locator: text(160).optional(),
   reviewed: z.boolean().optional()
 }).refine(s => s.url || s.excerpt || s.locator, 'Ajouter un lien, un repère ou un extrait.')
-const supports = z.array(supportSchema).max(maxSupports).refine(
+export const supports = z.array(supportSchema).max(maxSupports).refine(
   rows => new Set(rows.map(s => s.id)).size === rows.length,
   'Un même support ne peut être ajouté qu’une fois.'
-).refine(rows => rows.reduce((size, s) => size + (s.excerpt?.length ?? 0), 0) <= 120000, 'Limitez le total des extraits à 120 000 caractères.')
+).refine(rows => rows.reduce((size, s) => size + (s.excerpt?.length ?? 0) + (s.sourceText?.length ?? 0), 0) <= 120000, 'Limitez le total des extraits à 120 000 caractères.')
 export const lessonSchema = z.strictObject({
   title: text(160), goal: text(600), activity: text(1200),
   input: text(900).optional(),
@@ -89,6 +91,17 @@ export type Summary = Pick<Course, 'id' | 'title' | 'profile' | 'archived' | 'up
 }
 export type Report = { programme: Programme; points: string[]; skills: string[] }
 export type Search = { results: Support[]; warning?: string }
+export type LinkChoice = { title: string; url: string }
+export type PageMarker = LinkChoice & Pick<Support, 'kind' | 'sourceText'> & { locator: string }
+export type PublicPage = {
+  format: 'html' | 'pdf' | 'book' | 'chapter'
+  title: string
+  text: string
+  url?: string
+  choices?: LinkChoice[]
+  markers?: PageMarker[]
+  warning?: string
+}
 export type Generation = Course & { warning?: string; engine?: 'guided' | 'model' }
 const workspace = text(250)
 const locate = { workspace, id: z.uuid() }
@@ -103,7 +116,8 @@ export const inputs = {
     query: text(350).optional(), ...selection, kind: z.enum(media).optional(),
     web: z.boolean().optional().describe('Ajouter les résultats non vérifiés du moteur configuré, après accord du professeur.')
   }),
-  read_page: z.strictObject({ url: publicUrl }),
+  read_page: z.strictObject({ url: publicUrl, pageOnly: z.boolean().optional().describe('Lire uniquement la page HTML, sans suivre les PDF ou les pages du chapitre.') }),
+  save_pdf: z.strictObject({ workspace, url: publicUrl, confirmed: z.literal(true).describe('Accord du professeur pour conserver le PDF dans ses notes.') }),
   index_document: z.strictObject({
     pages: z.array(z.string().max(4000)).min(1).max(100).refine(p => p.some(t => t.trim()) && p.join('').length <= 50000, 'Vérifiez les passages à analyser (50 000 caractères maximum).')
   }),
@@ -114,10 +128,10 @@ export const inputs = {
     workspace, brief: text(6000), title: text(160).optional(), profile: profile.partial().optional(), supports: supports.optional()
   }),
   update_course: z.strictObject({ ...modify, title: text(160).optional(), archived: z.boolean().optional(), profile: profile.partial().optional(), supports: supports.optional() }),
-  discuss_course: z.strictObject({ ...modify, message: text(6000), document: z.enum(docKinds).optional(), engine }),
-  plan_course: z.strictObject({ ...modify, instruction, engine }),
-  preview_plan: z.strictObject({ ...modify, instruction, lesson: z.int().min(1).max(10).optional(), engine }),
-  save_plan: z.strictObject({ ...modify, plan: planSchema, instruction, profile: profile.optional() }),
+  discuss_course: z.strictObject({ ...modify, message: text(6000), document: z.enum(docKinds).optional(), engine, additions: supports.optional() }),
+  plan_course: z.strictObject({ ...modify, instruction, engine, additions: supports.optional() }),
+  preview_plan: z.strictObject({ ...modify, instruction, lesson: z.int().min(1).max(10).optional(), engine, additions: supports.optional() }),
+  save_plan: z.strictObject({ ...modify, plan: planSchema, instruction, profile: profile.optional(), additions: supports.optional() }),
   build_course: z.strictObject({ ...modify, confirmed: z.literal(true).describe('Uniquement après accord explicite du professeur sur cette révision du plan.'), engine }),
   edit_document: z.strictObject({ ...modify, kind: z.enum(docKinds), text: text(100000) }),
   export_documents: z.strictObject({
@@ -132,7 +146,8 @@ export interface Results {
   list_workspaces: { workspaces: string[] }
   get_curriculum: Programme
   search_supports: Search
-  read_page: { title: string; text: string }
+  read_page: PublicPage
+  save_pdf: LinkChoice & { path: string }
   index_document: Inventory
   list_courses: { courses: Summary[] }
   get_course: Course

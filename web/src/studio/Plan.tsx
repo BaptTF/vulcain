@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, 
 import { curriculum, gradeName, materials, references, sessionCount, skillName, skills, supportIds, type Course, type Generation, type Lesson, type Plan, type Report, type Support } from './api'
 import { Modal, OfficialLinks, Outcomes } from './Controls'
 import { SourceLink } from './Supports'
+import { webLinks } from './linkedDocument'
 
 function LessonMaterials({ item, supports }: { item: Lesson; supports: Support[] }) {
   return <>
@@ -188,6 +189,8 @@ export function PlanProposal({ course, preview, instruction, setInstruction, clo
   return <Modal title={plan ? 'Proposition à vérifier' : 'Proposer une modification'} wide={!!plan} close={busy ? stop : close}>
     <div className="sheet-content proposal">
       {plan && preview ? <>
+        {preview.engine !== 'guided' && preview.warning && <p>{preview.warning}</p>}
+        {preview.supports.length > course.supports.length && <p>Supports à ajouter si vous acceptez : {preview.supports.length - course.supports.length}.</p>}
         {preview.engine === 'guided' && <p>{preview.warning || 'Mode guidé · Proposition locale à vérifier.'} {target ? 'Seule la mise en pratique orale ou écrite est adaptée.' : ''}</p>}
         <p className="notice">Rien n’a été modifié. Si vous acceptez, {target ? `seule la séance ${target} changera` : 'cette proposition remplacera le plan'}. Les fiches existantes seront conservées.</p>
         {!target && <>
@@ -199,7 +202,7 @@ export function PlanProposal({ course, preview, instruction, setInstruction, clo
         </>}
         {plan.lessons.map((item, i) => (!target || target === i + 1) && <div key={i}>
           <h3>{i + 1}. {item.title}</h3><p>{item.skills.join(' · ')} · {item.goal}</p><p>{item.activity}</p>
-          <LessonMaterials item={item} supports={course.supports} />
+          <LessonMaterials item={item} supports={preview.supports} />
           {course.plan?.lessons[i] && <details><summary>Voir l’ancienne séance</summary><p>{course.plan.lessons[i].goal}</p><p>{course.plan.lessons[i].activity}</p></details>}
         </div>)}
       </> : <>
@@ -209,6 +212,7 @@ export function PlanProposal({ course, preview, instruction, setInstruction, clo
           {!course.needsAlignment && course.plan?.lessons.map((l, i) => <option key={i} value={i + 1}>Séance {i + 1} · {l.title}</option>)}
         </select></label>
         <label>Consigne facultative<textarea rows={3} maxLength={6000} disabled={!!busy} value={instruction} onChange={e => setInstruction(e.target.value)} /></label>
+        {!!webLinks(instruction).length && <p>Vulcain lira les liens publics pour l’aperçu. Les supports seront joints seulement si vous acceptez.</p>}
       </>}
       {busy && <p role="status">{busy}</p>}
     </div>

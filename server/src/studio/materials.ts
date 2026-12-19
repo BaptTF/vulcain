@@ -1,6 +1,11 @@
 import type { Lesson, Support } from './contract.js'
 import type { Skill } from './curriculum.js'
 
+export function pdfPage(url: string) {
+  const page = new URLSearchParams(new URL(url).hash.slice(1)).get('page')
+  return page && /^[1-9]\d{0,5}$/.test(page) ? Number(page) : undefined
+}
+
 export function supportIds(lesson: Lesson) {
   return lesson.supportId ? [lesson.supportId, ...lesson.additionalSupportIds ?? []] : []
 }
@@ -13,13 +18,18 @@ export function materials(lesson: Lesson, supports: Support[]) {
   return supportIds(lesson).flatMap(id => supports.filter(s => s.id === id))
 }
 
-export function groupMaterials(supports: Support[], count: number) {
+export function pageGroups(supports: Support[]) {
   const groups: Support[][] = []
   for (const item of supports) {
     const last = groups.at(-1)
-    if (last && item.locator && last[0].locator === item.locator && last[0].publisher === item.publisher) last.push(item)
+    if (last && item.locator && last[0].locator === item.locator && last[0].publisher === item.publisher && last[0].sourceUrl === item.sourceUrl) last.push(item)
     else groups.push([item])
   }
+  return groups
+}
+
+export function groupMaterials(supports: Support[], count: number) {
+  const groups = pageGroups(supports)
   const slots = Math.min(groups.length, count)
   return Array.from({ length: count }, (_, i) => i < slots
     ? groups.slice(Math.ceil(i * groups.length / slots), Math.ceil((i + 1) * groups.length / slots)).flat()

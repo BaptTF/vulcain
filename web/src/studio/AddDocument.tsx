@@ -5,6 +5,7 @@ import { getTree } from '../api'
 import { errorMessage, maxExcerptLength, media, studio, type Support } from './api'
 import { canImport, extensions, importDocument } from './importDocument'
 import { detectMarkers, type Marker } from './manual'
+import { contextText, markerSupports, readLink, supportKey, type LinkedDocument } from './linkedDocument'
 import { Modal } from './Controls'
 import type { DocumentChoice } from './DocumentMenu'
 
@@ -14,7 +15,6 @@ type Draft = Partial<Pick<Support, 'title' | 'publisher' | 'url' | 'kind' | 'not
 }
 type Row = Marker & { selected: boolean }
 const blank: Row = { kind: 'Vidéo', title: '', locator: '', selected: true }
-const id = () => `perso-${crypto.randomUUID()}`
 
 function samples(draft: Draft) {
   const pages = draft.pages ?? [draft.excerpt ?? '']
@@ -64,12 +64,16 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   const [draft, setDraft] = useState<Draft>({})
   const [status, setStatus] = useState('')
   const [notice, setNotice] = useState('')
+  const [linked, setLinked] = useState<LinkedDocument>()
+  const [saved, setSaved] = useState('')
+  const [linkOnly, setLinkOnly] = useState(false)
+  const [print, setPrint] = useState(false)
   const [rows, setRows] = useState<Row[] | undefined>(method === 'references' ? [blank] : undefined)
   const [loading, setLoading] = useState(false)
   const action = useRef<AbortController>()
   useEffect(() => () => action.current?.abort(), [])
   const { title = '', excerpt = '', filename, kind = method === 'link' ? 'Document' : 'Texte' } = draft
-  const markers = useMemo(() => detectMarkers(draft.pages ?? [excerpt]), [draft.pages, excerpt])
+  const markers = useMemo(() => linked?.markers ?? detectMarkers(draft.pages ?? [excerpt], linked?.page), [draft.pages, excerpt, linked])
   const review = (items: Marker[]) => {
     setProblem('')
     setRows(items.map((item, i) => ({ ...item, selected: i < remaining })))
@@ -105,7 +109,8 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   }, [input, workspace])
 
   const ready = !input && (method !== 'notes' || !!filename)
-  const tooLong = excerpt.length > maxExcerptLength
+  const contextOnly = !!linked && !print
+  const tooLong = !contextOnly && excerpt.length > maxExcerptLength
   const address = draft.url?.trim() ?? ''
   const url = address ? URL.parse(address) : null
   const source = url?.hostname.slice(0, 150) || (method === 'notes' ? 'Mes notes' : 'Document personnel')
@@ -115,27 +120,35 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   const disabled = !ready || reading || busy || (rows ? !selected.length || selected.length > remaining
     : tooLong || !(method === 'link' ? address : excerpt.trim()))
   const update = (index: number, patch: Partial<Row>) => setRows(rows?.map((row, i) => i === index ? { ...row, ...patch } : row))
-  const request = async (index: boolean) => {
+  const request = async (operation: 'read' | 'index' | 'save', target = address, pageOnly = false) => {
     if (reading || busy || action.current) return
     const controller = new AbortController()
     action.current = controller
     const { signal } = controller
     setLoading(true)
-    setStatus(index ? 'Repérage des supports…' : 'Lecture de la page publique…')
+    setStatus(operation === 'index' ? 'Repérage des supports…' : operation === 'save' ? 'Enregistrement du PDF…' : 'Lecture de la page publique…')
     setProblem('')
     setNotice('')
     try {
-      if (index) {
+      if (operation === 'save') {
+        const result = await studio('save_pdf', { workspace, url: target, confirmed: true }, signal)
+        if (!signal.aborted) setSaved(result.path)
+      } else if (operation === 'index') {
         const { items } = await studio('index_document', { pages: samples(draft) }, signal)
         if (!signal.aborted) review(items.map(({ kind, title, page, printed }) => ({
-          kind, title, locator: printed ? `p. ${printed}` : draft.pages?.length ? `Page ${page}` : ''
+          kind, title, locator: printed ? `p. ${printed}` : draft.pages?.length ? `Page ${linked?.page ?? page}` : ''
         })))
       } else {
-        const result = await studio('read_page', { url: address }, signal)
+        const result = await readLink(target, workspace, signal, status => { if (!signal.aborted) setStatus(status) }, pageOnly)
         if (signal.aborted) return
-        edit({ title: title || result.title, excerpt: result.text })
-        setNotice(result.text ? 'Texte public récupéré. Vérifiez le passage à conserver.'
-          : 'Seul le titre est accessible. Ajoutez les repères manuellement ou importez le PDF ou une capture.')
+        setLinked(result)
+        setSaved('')
+        setPrint(false)
+        edit({ url: target, title: linked ? result.title : title || result.title, excerpt: result.text, pages: result.pages, scanned: result.scanned })
+        if (result.markers?.length) review(result.markers)
+        setNotice(result.warning || (result.choices?.length ? '' : result.page ? `PDF récupéré · page ${result.page}.` : result.format === 'pdf' ? `PDF récupéré · ${result.pages?.length} page(s).`
+          : result.text ? 'Texte public récupéré. Vérifiez le passage à conserver.'
+            : 'Seul le titre est accessible. Ajoutez les repères manuellement ou importez le PDF ou une capture.'))
       }
     } catch (e) {
       if (!signal.aborted) setProblem(errorMessage(e))
@@ -150,20 +163,29 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
     if (address && (!validUrl || !['http:', 'https:'].includes(url!.protocol))) {
       return setProblem('Utilisez une adresse http ou https sans identifiants.')
     }
-    if (rows) return add(selected.map((row, i) => ({
-      id: id(), kind: row.kind, title: row.title.trim() || `${row.kind} ${i + 1}`,
-      publisher: title.trim().slice(0, 150) || source, locator: row.locator.trim() || `N° ${i + 1}`,
-      url: address || undefined, note: 'Repère de manuel uniquement. Consulter le support original.'
-    })))
+    const resource = linked?.url || address || undefined
+    if (rows) return add(markerSupports(selected, title.trim() || source, resource, address || undefined))
+    if (method === 'link' && !linkOnly && !linked && !excerpt.trim()) {
+      if (url?.protocol !== 'https:') return setProblem('La lecture nécessite une adresse HTTPS. Vous pouvez aussi garder le lien seul.')
+      return void request('read')
+    }
     add([{
-      id: id(), title: title.trim() || suggestedTitle.slice(0, 250),
+      id: supportKey(), title: title.trim() || suggestedTitle.slice(0, 250),
       publisher: draft.publisher?.trim() || source, kind,
-      url: address || undefined, excerpt: excerpt.trim() || undefined,
+      url: resource, sourceUrl: resource !== address ? address || undefined : undefined,
+      locator: linked?.page ? `Page ${linked.page}` : undefined,
+      excerpt: contextOnly ? undefined : excerpt.trim() || undefined,
+      sourceText: contextOnly && excerpt.trim() ? contextText(excerpt.trim(), draft.pages) : undefined,
       note: draft.note?.trim() || 'Support ajouté par le professeur.'
     }])
   }
   const linkField = <label>Adresse du support<input type="url" placeholder="https://…" maxLength={2048} required={method === 'link'}
-    disabled={reading} value={draft.url ?? ''} onChange={e => edit({ url: e.target.value })} /></label>
+    disabled={reading} value={draft.url ?? ''} onChange={e => {
+      if (!linked) return edit({ url: e.target.value })
+      setLinked(undefined)
+      setNotice('')
+      edit({ url: e.target.value, title: '', excerpt: '', pages: undefined, scanned: false })
+    }} /></label>
   return <Modal title={rows ? headings.references : headings[method]} wide={!!rows} close={() => { if (!busy) cancel() }}>
     <form onSubmit={submit}>
       <div className="sheet-content add-source">
@@ -178,7 +200,9 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
         {notice && <p className="notice">{notice}</p>}
         {rows && <>
           <label>Manuel ou source<input maxLength={150} value={title} placeholder={source} onChange={e => edit({ title: e.target.value })} /></label>
-          <p className="subtle">Le repérage peut être incomplet. Vérifiez l’ordre, le format et la page. Seuls les repères cochés seront joints, sans le texte du manuel.</p>
+          <p className="subtle">Le repérage peut être incomplet. Vérifiez l’ordre, le format et la page. {rows.some(r => r.sourceText)
+            ? 'Les passages des supports cochés servent à préparer le cours, sans être imprimés sur la fiche élève.'
+            : 'Seuls les repères cochés seront joints, sans le texte du manuel.'}</p>
           <div className="row-head">
             <span className={selected.length > remaining ? 'form-error' : 'subtle'}>{selected.length} / {remaining} sélectionnés</span>
             <button type="button" className="ghost" onClick={() => setRows(rows.map((row, i) => ({ ...row, selected: !selected.length && i < remaining })))}>
@@ -199,19 +223,31 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
         {ready && !rows && !loading && <>
           {method === 'link' && <>
             {linkField}
-            <button className="secondary inline" type="button" disabled={!validUrl || url?.protocol !== 'https:' || busy || !!excerpt} onClick={() => void request(false)}>Lire la page publique</button>
-            <p className="subtle">Lecture sur demande uniquement, en HTTPS, sans connexion. Vous pouvez aussi garder le lien seul.</p>
+            {!linked && !excerpt && <>
+              <p className="subtle">Vulcain cherche le PDF ou les pages publiques du manuel, sans connexion au site.</p>
+              <label className="check-line"><input type="checkbox" checked={linkOnly} onChange={e => setLinkOnly(e.target.checked)} />Garder uniquement le lien</label>
+              {!linkOnly && <button className="secondary inline" type="button" disabled={!validUrl || url?.protocol !== 'https:' || busy} onClick={() => void request('read')}>Lire la page publique</button>}
+            </>}
+            {!!linked?.choices?.length && <section className="link-options">
+              <b>{linked.format === 'book' ? 'Choisissez une unité' : 'PDF disponibles'}</b>
+              {linked.choices.map(c => <button className="secondary" key={c.url} type="button" disabled={busy} onClick={() => void request('read', c.url)}>{c.title}</button>)}
+            </section>}
+            {linked?.format === 'pdf' && (saved
+              ? <p role="status">PDF enregistré dans mes notes : {saved}</p>
+              : <button type="button" className="secondary inline" disabled={busy} onClick={() => void request('save', linked.url || address)}>Enregistrer le PDF dans mes notes</button>)}
+            {(linked?.format === 'chapter' || (linked?.format === 'pdf' && linked.url !== address)) &&
+              <button type="button" className="ghost inline" disabled={busy} onClick={() => void request('read', address, true)}>Lire cette page seulement</button>}
           </>}
           {draft.scanned && <p className="notice">Texte reconnu sur cet appareil{draft.pages && draft.pages.length > 1 && ` · ${draft.pages.length} pages`}. Vérifiez les titres et les numéros de page.</p>}
           <section className="manual-options">
             <b>Utiliser le manuel sans le recopier</b>
             {!!markers.length && <>
-              <p className="subtle">{markers.length} repère{markers.length > 1 ? 's possibles' : ' possible'} sur cet appareil. Aucun envoi du texte.</p>
+              <p className="subtle">{markers.length} repère{markers.length > 1 ? 's possibles' : ' possible'}{linked?.markers ? ' dans le manuel en ligne.' : ' sur cet appareil. Aucun envoi du texte.'}</p>
               <button className="secondary" type="button" disabled={busy} onClick={() => review(markers)}>Voir les repères détectés</button>
             </>}
             {!guided && !!excerpt.trim() && <>
               <p className="subtle">Le repérage envoie au modèle des passages du texte ci-dessous (50 000 caractères maximum), pas le fichier. Retirez les données personnelles.</p>
-              <button className="secondary" type="button" disabled={busy} onClick={() => void request(true)}>Repérer les supports avec l’IA</button>
+              <button className="secondary" type="button" disabled={busy} onClick={() => void request('index')}>Repérer les supports avec l’IA</button>
             </>}
             <button className="ghost" type="button" disabled={busy} onClick={() => { setRows([blank]); setProblem('') }}>Saisir les repères</button>
           </section>
@@ -226,12 +262,16 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
                 {excerpt.length.toLocaleString('fr-FR')} / {maxExcerptLength.toLocaleString('fr-FR')}
               </span>
             </div>
-            <textarea id="excerpt" value={excerpt} onChange={e => edit({ excerpt: e.target.value, pages: undefined })} rows={5}
+            <textarea id="excerpt" value={excerpt} onChange={e => {
+              if (linked?.markers) setLinked({ ...linked, markers: undefined })
+              edit({ excerpt: e.target.value, pages: undefined })
+            }} rows={5}
               aria-describedby="excerpt-size" aria-invalid={tooLong}
               placeholder={method === 'link' ? 'Facultatif' : 'Collez ou écrivez votre texte ici…'} />
             {tooLong && <p role="alert" className="form-error">Utilisez les repères du manuel ou raccourcissez l’extrait pour le joindre.</p>}
           </div>
-          <p className="subtle">L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA. Vérifiez les droits et retirez les données personnelles.</p>
+          {linked && !!excerpt && <label className="check-line"><input type="checkbox" checked={print} onChange={e => setPrint(e.target.checked)} />Imprimer l’extrait sur la fiche élève</label>}
+          <p className="subtle">{contextOnly ? 'Pour la préparation uniquement. En mode IA, jusqu’à 10 000 caractères seront transmis à l’assistant.' : 'L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA.'} Vérifiez les droits et retirez les données personnelles.</p>
           <details>
             <summary>Précisions facultatives <ChevronDown size={16} /></summary>
             {method !== 'link' && linkField}

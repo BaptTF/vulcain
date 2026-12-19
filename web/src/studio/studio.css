@@ -413,6 +413,9 @@ body { margin: 0; }
   & .segments button { padding: 8px 13px; border-radius: 7px; font: 560 13px/1.35 'DM Sans Variable', sans-serif; color: var(--muted); }
   & .segments button[aria-pressed=true] { background: var(--white); color: var(--green); box-shadow: var(--shadow); }
   & .add-source { gap: 13px; padding-block: 16px; }
+  & .link-hint { margin: 0 0 12px; font-size: 13px; }
+  & .link-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; overflow-wrap: anywhere; }
+  & .link-options .secondary { justify-content: flex-start; text-align: left; white-space: normal; height: auto; padding-block: 9px; }
   & .manual-options { display: flex; flex-wrap: wrap; gap: 8px; background: var(--rail); border-radius: 12px; padding: 13px; align-items: center; }
   & .manual-options b { font-size: 14px; flex: 1 0 100%; }
   & .manual-options button { white-space: normal; }

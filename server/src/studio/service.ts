@@ -1,12 +1,12 @@
 import { annotate, elapsed, isSlow, log, reference, scoped, type Fields } from '../logging.js'
 import { develop, discuss, indexDocument, propose } from './assistant.js'
-import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema } from './contract.js'
+import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema, supports as corpusSchema } from './contract.js'
 import { curriculum, isCollege, preparedAxes, programmeKey } from './curriculum.js'
 import { documents } from './documents.js'
 import { detectProfile, shortTitle } from './guided.js'
 import { references, supportIds } from './materials.js'
-import { readPage } from './read-page.js'
-import { CourseStore, exportDocuments, StudioError, validateProfile } from './store.js'
+import { readPage, type ReadOptions } from './read-page.js'
+import { CourseStore, exportDocuments, savePdf, StudioError, validateProfile } from './store.js'
 import { searchSupports, topicSupports } from './supports.js'
 
 async function programme(db: CourseStore, profile: Profile, workspace?: string) {
@@ -48,6 +48,14 @@ function validateAxes(profile: Profile, numbers: number[]) {
   }
 }
 
+function includeSources(course: Course, additions?: Course['supports']) {
+  if (!additions?.length) return
+  const result = corpusSchema.safeParse([...course.supports, ...additions])
+  if (!result.success) throw new StudioError(400, 'Vérifiez le nombre de supports, les doublons et la longueur des passages.')
+  course.supports = result.data
+  if (course.documents) course.outdated = true
+}
+
 function savePlan(db: CourseStore, workspace: string, course: Course, plan: Plan) {
   validateAxes(course.profile, plan.angles.map(a => a.axis))
   ensureSupports(course, plan)
@@ -76,6 +84,7 @@ function revise(course: Course, instruction?: string, profile?: Partial<Profile>
 
 async function preparePlan(db: CourseStore, args: Input<'preview_plan'>, preview: boolean, signal?: AbortSignal) {
   const course = await db.get(args)
+  includeSources(course, args.additions)
   if (args.lesson && !course.plan?.lessons[args.lesson - 1]) throw new StudioError(400, 'Séance introuvable dans ce plan.')
   if (args.lesson && course.needsAlignment) throw new StudioError(409, 'Vérifiez d’abord le plan pour le nouveau programme.')
   if (args.lesson && course.plan?.lessons.length !== course.profile.count) throw new StudioError(409, 'Ajustez d’abord le nombre de séances du plan.')
@@ -158,11 +167,19 @@ async function observe<A extends Action>(action: A, raw: unknown, run: Handlers[
   }
 }
 
-export function studioService(db: CourseStore) {
+export function studioService(db: CourseStore, options: ReadOptions = {}) {
   const handlers: Handlers = {
     list_workspaces: () => ({ workspaces: db.workspaces() }),
     get_curriculum: ({ profile, workspace }) => programme(db, completeProfile(profile), workspace),
-    read_page: ({ url }, signal) => readPage(url, signal),
+    read_page: ({ url, pageOnly }, signal) => readPage(url, signal, { ...options, pageOnly }),
+    async save_pdf({ workspace, url }, signal) {
+      const root = db.root(workspace)
+      let bytes: Buffer | undefined
+      const page = await readPage(url, signal, { ...options, receivePdf: file => { bytes = file } })
+      signal?.throwIfAborted()
+      if (!bytes || page.format !== 'pdf') throw new StudioError(422, page.warning || 'Sélectionnez le PDF à conserver.', 'search_unavailable')
+      return { title: page.title, url: page.url || url, path: await savePdf(root, workspace, page.title, bytes) }
+    },
     index_document: ({ pages }, signal) => indexDocument(pages, signal),
     search_supports(args, signal) {
       if (args.grade) {
@@ -202,6 +219,7 @@ export function studioService(db: CourseStore) {
     },
     async discuss_course(args, signal) {
       const course = await db.get(args)
+      includeSources(course, args.additions)
       if (!course.plan && args.message !== course.brief) {
         course.profile = reviseProfile(course.profile, detectProfile(args.message, course.profile.grade))
       }
@@ -214,6 +232,7 @@ export function studioService(db: CourseStore) {
     preview_plan: (args, signal) => preparePlan(db, args, true, signal),
     async save_plan(args) {
       const course = await db.get(args)
+      includeSources(course, args.additions)
       revise(course, args.instruction, args.profile)
       return savePlan(db, args.workspace, course, args.plan)
     },

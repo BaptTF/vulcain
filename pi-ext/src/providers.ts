@@ -78,16 +78,20 @@ export function camofoxBase(): string {
   return (c?.baseUrl ?? process.env.VULCAIN_CAMOFOX_URL ?? 'http://127.0.0.1:9377').replace(/\/+$/, '')
 }
 
-async function camofox(method: string, urlPath: string, body?: unknown): Promise<any> {
-  const accessKey = loadVulcainConfig().tools?.camofox?.accessKey
-  const res = await fetch(`${camofoxBase()}${urlPath}`, {
-    method,
+export function camofoxRequest(config: CamofoxConfig, method: string, urlPath: string, body?: unknown, signal?: AbortSignal) {
+  const { accessKey, baseUrl } = config
+  return fetch(`${baseUrl?.replace(/\/+$/, '') || camofoxBase()}${urlPath}`, {
+    method, signal, redirect: 'error',
     headers: {
       ...(accessKey ? { authorization: `Bearer ${accessKey}` } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {})
     },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   })
+}
+
+async function camofox(method: string, urlPath: string, body?: unknown): Promise<any> {
+  const res = await camofoxRequest(loadVulcainConfig().tools?.camofox ?? {}, method, urlPath, body)
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`camofox ${method} ${urlPath} -> ${res.status}: ${text.slice(0, 500)}`)

@@ -1,10 +1,10 @@
 import { readFile, readFileBytes } from '../api'
+import { maxFileMB } from './api'
 import type { Worker } from 'tesseract.js'
 
 export const extensions = ['.pdf', '.docx', '.txt', '.md', '.markdown', '.jpg', '.jpeg', '.png', '.webp']
 const image = /\.(jpe?g|png|webp)$/i
 export const canImport = (name: string) => extensions.some(ext => name.toLowerCase().endsWith(ext))
-export const maxFileMB = 10
 const maxTextLength = 250000
 const tooLong = 'Ce document est trop long à importer. Copiez et collez seulement le passage à étudier.'
 
@@ -16,7 +16,6 @@ const maxSide = 1800
 function recognition(signal: AbortSignal, progress: Progress) {
   let worker: Worker | undefined
   const close = () => {
-    signal.removeEventListener('abort', close)
     void worker?.terminate()
     worker = undefined
   }
@@ -31,10 +30,14 @@ function recognition(signal: AbortSignal, progress: Progress) {
         errorHandler: () => close()
       })
       signal.throwIfAborted()
-      signal.addEventListener('abort', close, { once: true })
     }
-    const result = await worker.recognize(canvas)
-    return result.data.text.trim()
+    const current = worker
+    return new Promise<string>((resolve, reject) => {
+      const stop = () => reject(signal.reason)
+      signal.addEventListener('abort', stop, { once: true })
+      current.recognize(canvas).then(result => resolve(result.data.text.trim()), reject)
+        .finally(() => signal.removeEventListener('abort', stop))
+    })
   }
   return { read, close }
 }
@@ -56,17 +59,18 @@ async function photoText(file: File, read: ReturnType<typeof recognition>['read'
   }
 }
 
-async function pdfText(data: Uint8Array, signal: AbortSignal, ocr: ReturnType<typeof recognition>, progress: Progress) {
+async function pdfText(data: Uint8Array, signal: AbortSignal, ocr: ReturnType<typeof recognition>, progress: Progress, target?: number) {
   const { pdfjs } = await import('../pdf-worker')
   signal.throwIfAborted()
   const task = pdfjs.getDocument({ data, isEvalSupported: false, useWorkerFetch: false })
   try {
     const pdf = await task.promise
-    if (pdf.numPages > 100) throw new ImportError(tooLong)
+    if (target && target > pdf.numPages) throw new ImportError('Cette page n’existe pas dans le PDF. Vérifiez le numéro ou retirez-le du lien.')
+    if (!target && pdf.numPages > 100) throw new ImportError(tooLong)
     const pages: string[] = []
     let total = 0
     let scanned = false
-    for (let i = 1; i <= pdf.numPages; i++) {
+    for (let i = target ?? 1; i <= (target ?? pdf.numPages); i++) {
       signal.throwIfAborted()
       const label = `Page ${i} sur ${pdf.numPages}`
       progress(label)
@@ -128,7 +132,7 @@ async function workspaceFile(workspace: string, path: string) {
   return new File([typeof data === 'string' ? data : new Uint8Array(data)], path.split('/').pop()!)
 }
 
-export async function importDocument(input: File[] | string, workspace: string, signal: AbortSignal, progress: Progress) {
+export async function importDocument(input: File[] | string, workspace: string, signal: AbortSignal, progress: Progress, page?: number) {
   const ocr = recognition(signal, progress)
   try {
     if (Array.isArray(input) && input.length !== 1) throw new ImportError('Choisissez un seul fichier à la fois.')
@@ -137,7 +141,7 @@ export async function importDocument(input: File[] | string, workspace: string, 
     if (file.size > maxFileMB * 1024 * 1024) throw new ImportError(`Ce fichier dépasse ${maxFileMB} Mo. Collez plutôt un extrait.`)
     const data = new Uint8Array(await file.arrayBuffer())
     const photo = image.test(file.name)
-    const pdf = /\.pdf$/i.test(file.name) ? await pdfText(data, signal, ocr, progress) : undefined
+    const pdf = /\.pdf$/i.test(file.name) ? await pdfText(data, signal, ocr, progress, page) : undefined
     const text = pdf ? pdf.pages.join('\n\n') : photo ? await photoText(file, ocr.read)
       : /\.docx$/i.test(file.name) ? await wordText(data)
       : new TextDecoder('utf-8', { fatal: true }).decode(data)

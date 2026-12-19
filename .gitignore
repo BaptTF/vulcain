@@ -7,5 +7,6 @@ web/public/fonts/
 .DS_Store
 test/ui/ui-result.png
 .direnv/
+/.local/
 result
 result-*
