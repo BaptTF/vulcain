@@ -2,10 +2,12 @@
 
 Vulcain est un atelier de préparation de cours d’anglais de la sixième à la terminale. Le même espace est accessible depuis le navigateur et depuis un agent MCP.
 
-- **Discussion** : décrivez votre projet, par exemple « Première LVB, trois séances de 50 minutes sur Ellis Island, avec un podcast final ». Précisez la classe et le groupe. Le trombone ouvre le corpus : documents anglophones, recherche web facultative, liens ou extraits personnels.
+- **Discussion** : décrivez votre projet, par exemple « Première LVB, trois séances de 50 minutes sur Ellis Island, avec un podcast final ». Précisez la classe et le groupe. Pour partir de vos propres documents, cliquez sur **Ajouter un document** ou glissez un fichier dans la zone de message. **Explorer les supports** ouvre la sélection anglophone et la recherche web facultative.
 - **Plan** : demandez une proposition dans la discussion ou activez directement le mode plan. Modifiez problématique, axes, objectifs, ordre des séances, activités et supports avant validation.
 - **Cours** : construisez puis éditez séparément la fiche professeur, la fiche élève et l’évaluation. Chaque fiche est téléchargeable en Word (`.docx`), PDF ou Markdown. « Copier dans les notes » crée un dossier indépendant au format choisi (Markdown ou Word), sans écraser les fichiers précédents.
 - **Notes et fichiers** (`/notes`) : note libre, séance ou fiche de lecture, recherche par nom, aperçu Markdown/Typst et assistant. « Préparer une séquence » permet de relire et de joindre un extrait sans modifier le fichier d’origine. Le bouton **Word** sous l’éditeur exporte la note Markdown en cours.
+
+**Ajouter un document** accepte un PDF avec du texte sélectionnable, un fichier Word `.docx`, TXT ou Markdown (10 Mo maximum, un fichier à la fois). Vous pouvez aussi choisir une note de l’espace actif, coller un texte ou ajouter un lien. Le navigateur extrait le texte sans envoyer le fichier original. Relisez et modifiez l’extrait avant de le joindre : il figurera sur la fiche élève et sera transmis à l’assistant en mode IA. Comptez au maximum 10 000 caractères par extrait et 12 supports par séquence. Pour conserver le fichier original, utilisez **Importer** dans **Notes et fichiers**.
 
 **Word** télécharge la fiche affichée à partir de son dernier texte enregistré, sans appel à l’IA ni service de conversion externe. La flèche à côté propose les trois fichiers séparés dans une archive ZIP. **Cette archive contient le corrigé professeur** : pour les élèves, partagez seulement la fiche élève.
 

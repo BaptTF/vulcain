@@ -174,10 +174,10 @@ export default function FileTree({ ws, onOpen }: Props) {
         for (const f of files) {
           const base64 = await fileToBase64(f)
           const rel = dir ? `${dir}/${f.name}` : f.name
-          await writeFileBase64(ws, rel, base64)
+          await writeFileBase64(ws, rel, base64, true)
         }
       } catch (e: any) {
-        toast.error('Upload impossible', { description: String(e?.message ?? e) })
+        toast.error('Import impossible', { description: String(e?.message ?? e) })
       } finally {
         setUploading(false)
         reload()
@@ -186,9 +186,8 @@ export default function FileTree({ ws, onOpen }: Props) {
     [ws, reload]
   )
 
-  const onDrop = useCallback((files: File[]) => void uploadFiles(files, ''), [uploadFiles])
   const { getRootProps, getInputProps, isDragActive, open: pickFiles } = useDropzone({
-    onDrop,
+    onDrop: (files, _rejected, event) => void uploadFiles(files, 'type' in event && event.type === 'change' ? uploadDirRef.current : ''),
     noClick: true,
     noKeyboard: true
   })
@@ -363,8 +362,8 @@ export default function FileTree({ ws, onOpen }: Props) {
           <FolderPlus size={17} />
         </button>
         <input {...getInputProps()} />
-        <button className="icon-btn" title="Importer des fichiers" disabled={uploading} onClick={() => pickInto('')}>
-          <Upload size={17} />
+        <button className="icon-btn import-files" title="Importer des fichiers" aria-label="Importer des fichiers" disabled={uploading} onClick={() => pickInto('')}>
+          <Upload size={17} />Importer
         </button>
         <div className="spacer" />
         <button className="icon-btn" title="Actualiser" onClick={reload}>

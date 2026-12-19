@@ -3,7 +3,7 @@ import { BookOpen, Eye, Files, MessagesSquare, NotebookPen, Plus } from 'lucide-
 import { writeFile } from './api'
 import { storageKey } from './identity'
 import { Modal } from './studio/Controls'
-import { errorMessage, type Support } from './studio/api'
+import { errorMessage, maxExcerptLength, type Support } from './studio/api'
 import { type Tab } from './components/EditorPane'
 import AgentToasts from './components/AgentToasts'
 import Workbench, { PANE_IDS, paneTitle, type PaneId, type WorkbenchHandle } from './components/Workbench'
@@ -187,11 +187,11 @@ export default function Notes({ workspace: activeWs, theme, choose, focusSession
         <div className="sheet-content">
           <p>Choisissez l’extrait de « {title} » à joindre au corpus. Votre note reste intacte. Retirez les données personnelles avant de continuer.</p>
           <label>Extrait de la note<textarea rows={9} value={excerpt} onChange={e => setExcerpt(e.target.value)} /></label>
-          <span className={excerpt.length > 10000 ? 'form-error' : 'subtle'}>{excerpt.length.toLocaleString('fr-FR')} / 10 000 caractères</span>
+          <span className={excerpt.length > maxExcerptLength ? 'form-error' : 'subtle'}>{excerpt.length.toLocaleString('fr-FR')} / {maxExcerptLength.toLocaleString('fr-FR')} caractères</span>
         </div>
         <footer className="sheet-actions">
           <button className="ghost" onClick={() => setExcerpt(undefined)}>Annuler</button>
-          <button className="primary" disabled={!excerpt.trim() || excerpt.length > 10000} onClick={() => prepare({
+          <button className="primary" disabled={!excerpt.trim() || excerpt.length > maxExcerptLength} onClick={() => prepare({
             id: `note-${crypto.randomUUID()}`, title: title.slice(0, 250) || 'Ma note', kind: 'Texte', publisher: 'Mes notes',
             note: 'Extrait sélectionné par le professeur.', excerpt: excerpt.trim()
           })}>Joindre à une nouvelle séquence</button>

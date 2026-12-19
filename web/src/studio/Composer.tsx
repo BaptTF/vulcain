@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, X } from 'lucide-react'
-import { gradeName, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
+import { useDropzone } from 'react-dropzone'
+import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, Layers3, ListChecks, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
+import { gradeName, maxSupports, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
 import { counts, LanguagePick, Picker, withGrade } from './Controls'
 
 const compactGrade = { ...gradeName, technologique: '1re techno', terminale_technologique: 'Tle techno' }
@@ -14,14 +15,19 @@ interface Props {
   setPlanMode: (on: boolean) => void
   onSubmit: () => void
   openSupports: () => void
+  addDocument: (files: File[]) => void
   supports: Support[]
   onRemove?: (id: string) => void
   stop?: () => void
   inputRef: RefObject<HTMLTextAreaElement>
 }
 
-export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, supports, onRemove, stop, inputRef }: Props) {
+export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, addDocument, supports, onRemove, stop, inputRef }: Props) {
   const composing = useRef(false)
+  const full = supports.length >= maxSupports
+  const { getRootProps, isDragActive } = useDropzone({
+    noClick: true, noKeyboard: true, disabled: !!stop, onDrop: full ? openSupports : addDocument
+  })
   useEffect(() => {
     const input = inputRef.current
     if (!input) return
@@ -32,9 +38,13 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
     if (!stop && value.trim()) onSubmit()
   }
   return (
-    <form className={`composer ${planMode ? 'planning' : ''}`} onSubmit={e => { e.preventDefault(); send() }}>
+    <form {...getRootProps({ role: 'form' })} className={`composer ${planMode ? 'planning' : ''}`} onSubmit={e => { e.preventDefault(); send() }}>
+      {isDragActive && <div className="drop-message"><Upload />{full ? `${maxSupports} supports maximum` : 'Déposez votre document ici'}</div>}
       {!!supports.length && onRemove && <div className="attachments">{supports.map(s =>
-        <button key={s.id} type="button" onClick={() => onRemove(s.id)} title={`Retirer ${s.title}`}><Paperclip /><span>{s.title}</span><X /></button>
+        <div key={s.id}>
+          <button type="button" onClick={openSupports} title="Voir les documents joints"><Paperclip /><span>{s.title}</span></button>
+          <button type="button" disabled={!!stop} onClick={() => onRemove(s.id)} aria-label={`Retirer ${s.title}`} title={`Retirer ${s.title}`}><X /></button>
+        </div>
       )}</div>}
       <textarea ref={inputRef} aria-label="Votre message" rows={2} value={value} maxLength={6000} readOnly={!!stop}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
@@ -48,10 +58,16 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           ? planMode ? 'Décrivez la séquence à planifier…' : 'Décrivez votre idée de cours, un thème, une envie…'
           : planMode ? 'Quelles consignes intégrer au plan ?' : 'Précisez vos idées, posez une question…'}
         onChange={e => setValue(e.target.value)} />
-      <div className="compose-controls">
-        <button type="button" className={`attach ${supports.length ? 'attached' : ''}`} onClick={openSupports} disabled={!!stop} aria-label="Ajouter un support" title="Joindre un document, un lien ou un extrait">
-          <Paperclip size={19} />{!onRemove && supports.length > 0 && <span>{supports.length}</span>}
+      <div className="document-controls">
+        <button type="button" className="attach" disabled={!!stop || full} onClick={() => addDocument([])}>
+          <Upload size={17} />Ajouter un document
         </button>
+        <span>{full ? `${maxSupports} supports maximum` : 'PDF, Word, texte ou lien'}</span>
+        <button type="button" className="ghost" onClick={openSupports} disabled={!!stop}>
+          <Layers3 />{supports.length ? `Supports (${supports.length})` : <span><span>Explorer les </span>supports</span>}
+        </button>
+      </div>
+      <div className="compose-controls">
         {setProfile && <div className="profile-controls">
           <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options="grades" onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
             {compactGrade[profile.grade]}

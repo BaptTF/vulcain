@@ -43,6 +43,8 @@
   & .dv-default-tab-action { color: var(--muted); }
   & .panel-tree { padding: 0 10px 10px; }
   & .tree-toolbar { border: 0; gap: 2px; padding: 8px 0; }
+  & .tree-toolbar .import-files { padding: 0 9px; gap: 6px; width: auto; font-size: 13px; font-weight: 580; color: var(--green); background: var(--pale); }
+  & .tree-toolbar .import-files:hover { background: var(--hover); }
   & .icon-btn { color: var(--muted); width: 29px; height: 29px; border-radius: 7px; }
   & .icon-btn:hover { color: var(--green); }
   & .note-search {
@@ -116,7 +118,8 @@
     padding: 4px 20px 18px;
     & .notes-head h1 { font-size: 33px; }
     & .viewbar { margin-top: 14px; }
-    & .tree-toolbar .icon-btn { width: 36px; height: 36px; }
+    & .tree-toolbar .icon-btn { height: 36px; }
+    & .tree-toolbar .icon-btn:not(.import-files) { width: 36px; }
     & .note-search { padding: 9px 12px; }
     & .note-search input { font-size: 16px; }
   }

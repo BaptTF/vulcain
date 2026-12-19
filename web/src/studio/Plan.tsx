@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, FilePenLine, ListChecks, Paperclip, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { curriculum, gradeName, sessionCount, skillName, skills, type Course, type Plan, type Report } from './api'
+import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, FilePenLine, ListChecks, Paperclip, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { curriculum, gradeName, maxSupports, sessionCount, skillName, skills, type Course, type Plan, type Report } from './api'
 import { Modal, OfficialLinks, Outcomes } from './Controls'
 import { SourceLink } from './Supports'
 
@@ -103,8 +103,8 @@ export function Review({ course, report, close, build }: { course: Course; repor
   )
 }
 
-export function PlanView({ course, report, edit, build, regenerate, supports }: {
-  course: Course; report?: Report; edit: () => void; build: () => void; regenerate: () => void; supports: () => void
+export function PlanView({ course, report, edit, build, regenerate, supports, addDocument }: {
+  course: Course; report?: Report; edit: () => void; build: () => void; regenerate: () => void; supports: () => void; addDocument: () => void
 }) {
   const plan = course.plan!
   const guide = curriculum(course.profile)
@@ -138,9 +138,11 @@ export function PlanView({ course, report, edit, build, regenerate, supports }: 
       </details>
       <div className="row-head subhead">
         <h3>{sessionCount(plan.lessons.length)}</h3>
-        <button className="ghost" onClick={supports}><Paperclip />Corpus ({course.supports.length})</button>
+        <div className="buttons">
+          <button className="ghost" onClick={supports}><Paperclip />Supports ({course.supports.length})</button>
+          <button className="secondary" disabled={course.supports.length >= maxSupports} onClick={addDocument}><Upload />Ajouter un document</button>
+        </div>
       </div>
-      {!course.supports.length && <button className="notice no-support" onClick={supports}>Aucun document associé. Ajouter un support <ArrowRight /></button>}
       {plan.lessons.map((item, i) => {
         const support = course.supports.find(s => s.id === item.supportId)
         return (

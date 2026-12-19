@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defaultProfile, docKinds, grades, languages, media, skills, type Programme } from './curriculum.js'
+import { defaultProfile, docKinds, grades, languages, maxExcerptLength, maxSupports, media, skills, type Programme } from './curriculum.js'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const axis = z.int().min(1).max(6)
@@ -25,10 +25,10 @@ export const supportSchema = z.strictObject({
   rights: text(400).optional(),
   studentPrompt: text(600).optional(),
   teacherKey: text(800).optional(),
-  excerpt: text(10000).optional(),
+  excerpt: text(maxExcerptLength).optional(),
   reviewed: z.boolean().optional()
 }).refine(s => s.url || s.excerpt, 'Ajouter un lien ou un extrait.')
-const supports = z.array(supportSchema).max(12).refine(
+const supports = z.array(supportSchema).max(maxSupports).refine(
   rows => new Set(rows.map(s => s.id)).size === rows.length,
   'Un même support ne peut être ajouté qu’une fois.'
 )

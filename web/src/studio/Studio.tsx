@@ -4,8 +4,9 @@ import { getMeta, setTheme, type Meta } from '../api'
 import { AccountButton } from '../Account'
 import { identity, storageKey } from '../identity'
 import WorkspaceModal from '../components/WorkspaceModal'
-import { Toaster } from 'sonner'
+import { toast, Toaster } from 'sonner'
 import { Composer, Inspiration } from './Composer'
+import { AddDocument } from './AddDocument'
 import { Modal, Settings, withGrade } from './Controls'
 import { DocumentsView, Markdown } from './Documents'
 import { Library, ProgrammePage } from './Pages'
@@ -39,6 +40,11 @@ function initialProfile(workspace: string) {
     if (raw) return { ...defaultProfile(), ...JSON.parse(raw) } as Profile
   } catch {}
   return defaultProfile()
+}
+
+function documentPrompt(items: Support[]) {
+  if (!items.length) return ''
+  return items.length === 1 ? `Prépare une séquence à partir de « ${items[0].title} ». ` : 'Prépare une séquence à partir des documents joints. '
 }
 
 function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
@@ -241,19 +247,37 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     requestAnimationFrame(() => input.current?.focus())
   }
   const openSources = () => modal('sources')
+  const addDocument = (files: File[]) => modal({ files })
+  const supports = course?.supports ?? attachments
+  const update = (patch: Partial<Pick<Course, 'title' | 'profile' | 'supports'>>) =>
+    course && run('Enregistrement…', signal => studio('update_course', { ...ref(workspace, course), ...patch }, signal))
+  const saveSupports = (list: Support[]) => {
+    if (course) {
+      void update({ supports: list })?.then(saved => {
+        if (!saved) return
+        if (list.length > supports.length) toast.success('Document joint à la séquence', {
+          description: course.plan ? 'Utilisez « Modifier le plan » pour l’associer à une séance.' : undefined
+        })
+        else toast.success('Supports enregistrés')
+      })
+      return
+    }
+    close()
+    if (page !== 'atelier') go('atelier')
+    if (page !== 'atelier' || !message.trim() || message === documentPrompt(attachments)) setMessage(documentPrompt(list))
+    setAttachments(list)
+    requestAnimationFrame(() => input.current?.focus())
+  }
   const ideas = ideasFor(profile)
   const composer = <Composer value={message} setValue={text => {
     setMessage(text)
     if (!course) setDetected(detectProfile(text, selection.grade))
   }} inputRef={input} planMode={planMode} setPlanMode={setPlanMode} profile={active}
   setProfile={course ? undefined : setProfile} onSubmit={() => void send(planMode, message.trim())}
-  supports={course?.supports ?? attachments} onRemove={course ? undefined : key => setAttachments(attachments.filter(s => s.id !== key))}
-  openSupports={openSources} stop={busy ? () => action.current?.abort() : undefined} />
+  supports={supports} onRemove={course ? undefined : key => saveSupports(attachments.filter(s => s.id !== key))}
+  addDocument={addDocument} openSupports={openSources} stop={busy ? () => action.current?.abort() : undefined} />
   const stepIndex = Object.keys(steps).indexOf(step)
   const notification = error || warning
-  const update = (patch: Partial<Pick<Course, 'title' | 'profile' | 'supports'>>) =>
-    course && run('Enregistrement…', signal => studio('update_course', { ...ref(workspace, course), ...patch }, signal))
-
   return (
     <div className={`studio ${rail ? 'rail-toggled' : ''}`} data-appearance={dark ? 'night' : 'day'}>
       <button className="drawer-backdrop" aria-label="Fermer le menu" onClick={() => setRail(false)} />
@@ -294,12 +318,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
         </div>}
         {busy && <div className="status-line working" role="status"><LoaderCircle className="spin" size={17} />{busy}<button className="ghost" onClick={() => action.current?.abort()}>Arrêter</button></div>}
         {page === 'notes' ? <Suspense fallback={<div className="loading"><LoaderCircle className="spin" /></div>}>
-          <Notes workspace={workspace} theme={dark ? 'dark' : 'light'} choose={choose} focusSession={focusSession} prepare={support => {
-            go('atelier')
-            setAttachments([support])
-            setMessage(`Prépare une séquence à partir de « ${support.title} ». `)
-            requestAnimationFrame(() => input.current?.focus())
-          }} />
+          <Notes workspace={workspace} theme={dark ? 'dark' : 'light'} choose={choose} focusSession={focusSession} prepare={support => saveSupports([support])} />
         </Suspense> : <div className="studio-scroll" ref={scroll}>
           {page === 'atelier' && !id && <div className="home-wrap">
             <div className="home">
@@ -336,21 +355,16 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
               </div>
             </>}
           </div>}
-          {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} />}
+          {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} addDocument={() => addDocument([])} />}
           {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course}
             save={(kind, text, revision) => run('Enregistrement…', signal => studio('edit_document', { workspace, id: course.id, revision, kind, text }, signal))} />}
         </div>}
         {course && step === 'discussion' && <div className="thread-foot">{composer}</div>}
       </main>
-      {overlay === 'sources' && <Supports initial={course?.supports ?? attachments} profile={active} close={close}
-        initialQuery={course && !course.supports.length ? course.title : ''} onSave={list => {
-          close()
-          if (course) void update({ supports: list })
-          else {
-            if (page !== 'atelier') go('atelier')
-            setAttachments(list)
-          }
-        }} />}
+      {overlay && typeof overlay === 'object' && <AddDocument workspace={workspace} files={overlay.files} busy={!!busy} error={error}
+        cancel={close} add={support => saveSupports([...supports, support])} />}
+      {overlay === 'sources' && <Supports initial={supports} profile={active} close={close} workspace={workspace} busy={!!busy} error={error}
+        initialQuery={course && !course.supports.length ? course.title : ''} onSave={saveSupports} />}
       {overlay === 'settings' && <Settings initial={active} guided={guided} close={close} courseTitle={course?.title}
         onSave={values => {
           close()

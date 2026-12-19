@@ -77,8 +77,8 @@ export function writeFile(ws: string, path: string, content: string, create?: bo
   return req('/api/fs/file', { method: 'PUT', body: JSON.stringify({ ws, path, content, create }) })
 }
 
-export function writeFileBase64(ws: string, path: string, contentBase64: string): Promise<void> {
-  return req('/api/fs/file', { method: 'PUT', body: JSON.stringify({ ws, path, contentBase64 }) })
+export function writeFileBase64(ws: string, path: string, contentBase64: string, create?: boolean): Promise<void> {
+  return req('/api/fs/file', { method: 'PUT', body: JSON.stringify({ ws, path, contentBase64, create }) })
 }
 
 export function mkdir(ws: string, path: string): Promise<void> {
