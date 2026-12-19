@@ -8,6 +8,7 @@ type Level = typeof levels[number]
 type Event =
   | 'server.ready' | 'server.stopping' | 'server.closed' | 'server.start_failed' | 'server.close_failed' | 'server.api_only'
   | 'bootstrap.ready' | 'bootstrap.failed' | 'bootstrap.extension_missing'
+  | 'database.error' | 'database.migration_failed'
   | 'config.fallback' | 'config.restored' | 'config.backup_failed' | 'config.models_synced'
   | 'http.request' | 'socket.closed' | 'watch.error'
   | 'auth.redirect' | 'auth.login' | 'auth.logout' | 'auth.key_created' | 'auth.key_revoked'
@@ -44,7 +45,7 @@ const dimensions = {
     'unknown_support', 'length_limit', 'unexpected_stop', 'search_unavailable', 'client_closed',
     'agent_error', 'prompt_failed', 'tool_failed', 'abort_requested', 'session_replaced', 'persist_failed',
     'invalid_session', 'assistant_unavailable', 'access_denied', 'method_not_allowed', 'rate_limit',
-    'unknown_workspace', 'file_missing', 'name_conflict', 'conflict', 'transport_failed'
+    'unknown_workspace', 'file_missing', 'name_conflict', 'conflict', 'transport_failed', 'storage_unavailable'
   ],
   field: ['angles', 'axis', 'focus', 'question', 'finalTask', 'vocabulary', 'grammar', 'pronunciation',
     'lessons', 'title', 'goal', 'skills', 'activity', 'supportId', 'criteria', 'starter', 'steps',
@@ -101,6 +102,7 @@ const codes = new Set([
 const codeRoot = new URL('.', import.meta.url).href
 const modules = new Set([
   'accounts', 'app', 'auth', 'chat', 'config', 'fs-api', 'index', 'mcp', 'pi-models', 'pisync', 'runtime', 'sessions', 'watch',
+  'db/connection', 'db/migrate',
   'studio/assistant', 'studio/documents', 'studio/docx', 'studio/http', 'studio/mcp', 'studio/service', 'studio/store', 'studio/supports'
 ])
 function errorSite(error: Error) {

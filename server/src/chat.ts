@@ -782,20 +782,20 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     sessions.delete(key)
   }
 
-  const broadcastDone = (ws: ResolvedWorkspace, event: ChatDoneEvent): void => {
+  const broadcastDone = (ws: ResolvedWorkspace, event: ChatDoneEvent, owner?: string): void => {
     const payload = JSON.stringify(event)
     for (const [client, request] of eventClients) {
       if (client.readyState !== client.OPEN) continue
-      const config = request.session ? request.accounts!.account(request.session.owner) : loadConfig()
-      if (findWorkspace(config, ws.name)?.root === ws.root) client.send(payload)
+      if (request.session?.owner !== owner) continue
+      if (owner || findWorkspace(loadConfig(), ws.name)?.root === ws.root) client.send(payload)
     }
   }
 
-  const persistTurn = async (ws: ResolvedWorkspace, sessionId: string | undefined, turn: TurnRecord) => {
+  const persistTurn = async (ws: ResolvedWorkspace, sessionId: string | undefined, turn: TurnRecord, owner?: string) => {
     if (!sessionId) return
     const meta = await withSessionLock(ws.root, sessionId, () => persistCompletedTurn(ws.root, sessionId, turn))
     try {
-      broadcastDone(ws, { type: 'session-done', workspace: ws.name, sessionId, title: meta.title })
+      broadcastDone(ws, { type: 'session-done', workspace: ws.name, sessionId, title: meta.title }, owner)
     } catch (err) {
       log('warn', 'chat.notify_error', { persisted: true }, err)
     }
@@ -922,7 +922,7 @@ export function registerChat(app: FastifyInstance, backend?: ChatBackend): void 
     let persisted: boolean | undefined
     if (!live.aborted && stillCurrent) {
       try {
-        persisted = await persistTurn(ws, threadId, turn.toTurn())
+        persisted = await persistTurn(ws, threadId, turn.toTurn(), request.session?.owner)
       } catch (error) {
         observer.end('persist_failed', false, live.stats, error)
         return

@@ -4,22 +4,24 @@ import { studioService } from './service.js'
 import { CourseStore } from './store.js'
 import { Accounts } from '../accounts.js'
 import { authConfig } from '../auth.js'
+import { openDatabase } from '../db/connection.js'
 import { annotate, log, reference } from '../logging.js'
 
 async function start() {
   const config = authConfig('127.0.0.1')
-  const store = new CourseStore()
-  const accounts = config && new Accounts(config.issuer, config.client)
+  const db = await openDatabase()
+  const store = new CourseStore(db)
+  const accounts = config && new Accounts(config.issuer, config.client, db)
   const key = process.env.VULCAIN_AGENT_KEY
-  const close = () => { accounts?.close(); store.close() }
-  if (accounts && !accounts.byKey(key)) {
-    close()
+  const close = async () => { accounts?.close(); store.close(); await db?.$client.end() }
+  if (accounts && !await accounts.byKey(key)) {
+    await close()
     log('error', 'mcp.start_failed', { transport: 'mcp_stdio', reason: 'key_invalid' })
     process.exitCode = 1
     return
   }
   const server = createMcp(async (action, args, signal) => {
-    const agent = accounts?.byKey(key)
+    const agent = await accounts?.byKey(key)
     if (accounts && !agent) {
       log('warn', 'studio.action', { action, outcome: 'rejected', reason: 'key_invalid' })
       throw new Error('Clé révoquée ou expirée.')

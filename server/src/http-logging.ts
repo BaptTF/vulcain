@@ -35,6 +35,12 @@ function report(context: RequestLog, status: number, interrupted = false) {
 }
 
 export function registerRequestLogs(app: FastifyInstance, write: Sink) {
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (req.account && req.routeOptions.url?.startsWith('/api/') && reply.statusCode < 400) {
+      reply.header('server-timing', `app;dur=${reply.elapsedTime.toFixed(2)}`)
+    }
+    return payload
+  })
   app.addHook('onRequest', (req, reply, done) => {
     const route = req.routeOptions.url ?? 'unmatched'
     const fields: Fields = {

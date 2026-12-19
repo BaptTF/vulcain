@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { and, eq } from 'drizzle-orm'
 import { expandHome, findWorkspace, loadConfig, resolveInWorkspace, vulcainHome, type WorkspaceConfig } from '../config.js'
+import { sqliteFiles, type Postgres } from '../db/connection.js'
+import { courses } from '../db/schema.js'
 import { annotate, reference, type Fields } from '../logging.js'
 import type { Copies, Course, Documents, Input, Summary } from './contract.js'
 import { docKinds, firstSchoolYear, gradeName, languagesFor } from './curriculum.js'
@@ -52,15 +55,15 @@ export function summary(course: Course): Summary {
 }
 
 export class CourseStore {
-  private db: DatabaseSync
+  private db: DatabaseSync | Postgres
 
-  constructor(private config?: WorkspaceConfig, db?: DatabaseSync) {
+  constructor(db?: Postgres | DatabaseSync, private config?: WorkspaceConfig) {
     if (db) {
       this.db = db
       return
     }
     fs.mkdirSync(vulcainHome(), { recursive: true })
-    this.db = new DatabaseSync(path.join(vulcainHome(), 'studio.sqlite'))
+    this.db = new DatabaseSync(sqliteFiles().studio)
     this.db.exec(`
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS courses (
@@ -71,7 +74,7 @@ export class CourseStore {
   }
 
   scoped(config: WorkspaceConfig) {
-    return new CourseStore(config, this.db)
+    return new CourseStore(this.db, config)
   }
 
   workspaces() {
@@ -89,41 +92,57 @@ export class CourseStore {
     return root
   }
 
-  list(workspace: string): Summary[] {
-    const rows = this.db.prepare('SELECT summary FROM courses WHERE workspace = ?').all(this.root(workspace))
-    return rows.map(row => JSON.parse(String(row.summary)) as Summary).sort((a, b) => b.updated.localeCompare(a.updated))
+  async list(workspace: string): Promise<Summary[]> {
+    const root = this.root(workspace)
+    const summaries = this.db instanceof DatabaseSync
+      ? this.db.prepare('SELECT summary FROM courses WHERE workspace = ?').all(root).map(row => JSON.parse(String(row.summary)) as Summary)
+      : (await this.db.select({ summary: courses.summary }).from(courses).where(eq(courses.workspace, root))).map(row => row.summary)
+    return summaries.sort((a, b) => b.updated.localeCompare(a.updated))
   }
 
-  get({ workspace, id, revision }: { workspace: string; id: string; revision?: number }): Course {
-    const row = this.db.prepare('SELECT revision, data FROM courses WHERE workspace = ? AND id = ?').get(this.root(workspace), id)
+  async get({ workspace, id, revision }: { workspace: string; id: string; revision?: number }): Promise<Course> {
+    const root = this.root(workspace)
+    const row = this.db instanceof DatabaseSync
+      ? this.db.prepare('SELECT revision, data FROM courses WHERE workspace = ? AND id = ?').get(root, id) as { revision: number; data: string } | undefined
+      : (await this.db.select({ revision: courses.revision, data: courses.data }).from(courses)
+        .where(and(eq(courses.workspace, root), eq(courses.id, id))))[0]
     if (!row) throw new StudioError(404, 'Séquence introuvable.')
     if (revision !== undefined && row.revision !== revision) {
       annotate({ revision: Number(row.revision) })
       throw conflict()
     }
-    return JSON.parse(String(row.data))
+    return typeof row.data === 'string' ? JSON.parse(row.data) : row.data
   }
 
-  create(workspace: string, fields: Pick<Course, 'title' | 'brief' | 'profile' | 'supports'>) {
+  async create(workspace: string, fields: Pick<Course, 'title' | 'brief' | 'profile' | 'supports'>) {
     validateProfile(fields.profile)
     const course: Course = {
       ...fields, id: randomUUID(), revision: 1, updated: new Date().toISOString(), archived: false, messages: []
     }
-    this.db.prepare('INSERT INTO courses (workspace, id, revision, summary, data) VALUES (?, ?, ?, ?, ?)')
-      .run(this.root(workspace), course.id, course.revision, JSON.stringify(summary(course)), JSON.stringify(course))
+    const root = this.root(workspace)
+    if (this.db instanceof DatabaseSync) {
+      this.db.prepare('INSERT INTO courses (workspace, id, revision, summary, data) VALUES (?, ?, ?, ?, ?)')
+        .run(root, course.id, course.revision, JSON.stringify(summary(course)), JSON.stringify(course))
+    } else {
+      await this.db.insert(courses).values({ workspace: root, id: course.id, revision: course.revision, summary: summary(course), data: course })
+    }
     return course
   }
 
-  save(workspace: string, previous: Course, fields: Partial<Course>) {
+  async save(workspace: string, previous: Course, fields: Partial<Course>) {
     const course = { ...previous, ...fields, revision: previous.revision + 1, updated: new Date().toISOString() }
     validateProfile(course.profile)
-    const result = this.db.prepare('UPDATE courses SET revision = ?, summary = ?, data = ? WHERE workspace = ? AND id = ? AND revision = ?')
-      .run(course.revision, JSON.stringify(summary(course)), JSON.stringify(course), this.root(workspace), previous.id, previous.revision)
-    if (!result.changes) throw conflict()
+    const root = this.root(workspace)
+    const changed = this.db instanceof DatabaseSync
+      ? this.db.prepare('UPDATE courses SET revision = ?, summary = ?, data = ? WHERE workspace = ? AND id = ? AND revision = ?')
+        .run(course.revision, JSON.stringify(summary(course)), JSON.stringify(course), root, previous.id, previous.revision).changes
+      : (await this.db.update(courses).set({ revision: course.revision, summary: summary(course), data: course })
+        .where(and(eq(courses.workspace, root), eq(courses.id, previous.id), eq(courses.revision, previous.revision)))).rowCount
+    if (!changed) throw conflict()
     return course
   }
 
   close() {
-    this.db.close()
+    if (this.db instanceof DatabaseSync) this.db.close()
   }
 }

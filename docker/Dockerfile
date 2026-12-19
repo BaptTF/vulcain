@@ -36,6 +36,8 @@ RUN curl -fsSL -o /tmp/typst.tar.xz \
   && typst --version
 
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/server/node_modules ./server/node_modules
+COPY --from=build /app/server/drizzle ./server/drizzle
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist
 COPY --from=build /app/pi-ext/dist ./pi-ext/dist

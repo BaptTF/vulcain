@@ -108,7 +108,7 @@ export function registerMcp(app: FastifyInstance, service: (req: FastifyRequest)
         annotate({ reason: 'origin_denied' })
         return reply.code(403).send({ error: 'Origine refusée.' })
       }
-      const agent = req.accounts?.byKey(req.headers.authorization?.match(/^Bearer (vul_[\w-]+)$/i)?.[1])
+      const agent = await req.accounts?.byKey(req.headers.authorization?.match(/^Bearer (vul_[\w-]+)$/i)?.[1])
       if (req.accounts ? !agent : !timingSafeEqual(digest(req.headers.authorization ?? ''), digest(`Bearer ${token}`))) {
         annotate({ reason: 'key_invalid' })
         return reply.header('www-authenticate', 'Bearer').code(401).send({ error: 'Authentification requise.' })

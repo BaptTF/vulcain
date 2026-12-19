@@ -88,6 +88,7 @@ async function login(id) {
   const request = async (route, body, method = body ? 'POST' : 'GET', expected = 200) => {
     const r = await fetch(base + route, { method, headers: body ? { ...headers, 'content-type': 'application/json' } : headers, body: JSON.stringify(body) })
     assert.equal(r.status, expected, `${method} ${route}`)
+    if (route === '/api/meta' && r.ok) assert.match(r.headers.get('server-timing'), /^app;dur=\d+\.\d\d$/)
     return r.headers.get('content-type')?.includes('json') ? r.json() : r.text()
   }
   const socket = route => new Promise((resolve, reject) => {
@@ -116,7 +117,9 @@ const mcp = new Client({ name: 'accounts-test', version: '1' })
 try {
   await app.listen({ host: '127.0.0.1', port: Number(new URL(base).port) })
   assert.equal((await fetch(`${base}/api/health/ready`)).status, 200)
-  assert.equal((await fetch(`${base}/api/meta`)).status, 401)
+  const unauthorized = await fetch(`${base}/api/meta`)
+  assert.equal(unauthorized.status, 401)
+  assert.equal(unauthorized.headers.get('server-timing'), null)
   assert.equal((await fetch(`${base}/api/session`).then(r => r.json())).user, null)
   for (const route of ['/api/chat', '/api/fs/file', '/api/studio/list_courses', '/api/workspaces', '/api/agent-keys', '/auth/logout', '/mcp']) {
     assert.equal((await fetch(base + route, { method: route === '/api/fs/file' ? 'PUT' : 'POST' })).status, 401, route)

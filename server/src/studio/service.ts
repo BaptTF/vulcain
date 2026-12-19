@@ -7,12 +7,12 @@ import { detectProfile, shortTitle } from './guided.js'
 import { CourseStore, exportDocuments, StudioError, validateProfile } from './store.js'
 import { searchSupports, topicSupports } from './supports.js'
 
-function programme(db: CourseStore, profile: Profile, workspace?: string) {
+async function programme(db: CourseStore, profile: Profile, workspace?: string) {
   validateProfile(profile)
-  return { ...curriculum(profile), prepared: workspace ? preparedAxes(db.list(workspace), profile) : [] }
+  return { ...curriculum(profile), prepared: workspace ? preparedAxes(await db.list(workspace), profile) : [] }
 }
 
-function check(db: CourseStore, workspace: string, course: Course) {
+async function check(db: CourseStore, workspace: string, course: Course) {
   const { supports, plan, profile } = course
   const points: string[] = []
   const skills = [...new Set(plan?.lessons.flatMap(l => l.skills))]
@@ -28,7 +28,7 @@ function check(db: CourseStore, workspace: string, course: Course) {
   if (plan && !skills.includes('MED')) points.push('Envisager une activité de médiation : reformuler un passage pour un autre groupe.')
   if (plan && !skills.includes('CO')) points.push('Pour varier la réception, envisager un court extrait sonore.')
   if (course.outdated) points.push('Les documents datent d’une version précédente du plan.')
-  return { programme: programme(db, profile, workspace), points, skills }
+  return { programme: await programme(db, profile, workspace), points, skills }
 }
 
 function ensureSupports(course: Course, plan: Plan) {
@@ -142,9 +142,9 @@ export function studioService(db: CourseStore) {
       }
       return searchSupports(args, signal)
     },
-    list_courses: ({ workspace }) => ({ courses: db.list(workspace) }),
+    list_courses: async ({ workspace }) => ({ courses: await db.list(workspace) }),
     get_course: args => db.get(args),
-    check_course: args => check(db, args.workspace, db.get(args)),
+    check_course: async args => check(db, args.workspace, await db.get(args)),
     create_course({ workspace, brief, title, profile, supports }) {
       const selected = completeProfile({ ...detectProfile(brief), ...profile })
       return db.create(workspace, {
@@ -152,8 +152,8 @@ export function studioService(db: CourseStore) {
         supports: supports ?? topicSupports(brief, selected).slice(0, 2)
       })
     },
-    update_course(args) {
-      const course = db.get(args)
+    async update_course(args) {
+      const course = await db.get(args)
       const { title = course.title, archived = course.archived, supports = course.supports } = args
       const profile = reviseProfile(course.profile, args.profile)
       const differentProgramme = programmeKey(profile.grade, profile.year) !== programmeKey(course.profile.grade, course.profile.year)
@@ -169,17 +169,17 @@ export function studioService(db: CourseStore) {
       })
     },
     async discuss_course(args, signal) {
-      const course = db.get(args)
+      const course = await db.get(args)
       if (!course.plan && args.message !== course.brief) {
         course.profile = reviseProfile(course.profile, detectProfile(args.message, course.profile.grade))
       }
       const { value, ...info } = await discuss(course, args.message, { engine: args.engine, signal })
       signal?.throwIfAborted()
       course.messages.push({ role: 'user', text: args.message }, { role: 'assistant', text: value })
-      return { ...db.save(args.workspace, course, { messages: course.messages }), ...info }
+      return { ...await db.save(args.workspace, course, { messages: course.messages }), ...info }
     },
     async plan_course(args, signal) {
-      const course = db.get(args)
+      const course = await db.get(args)
       if (args.instruction) {
         course.messages.push({ role: 'user', text: args.instruction })
         const profile = reviseProfile(course.profile, detectProfile(args.instruction, course.profile.grade))
@@ -188,22 +188,22 @@ export function studioService(db: CourseStore) {
       }
       const { value, ...info } = await propose(course, { engine: args.engine, signal })
       signal?.throwIfAborted()
-      return { ...savePlan(db, args.workspace, course, planSchema.parse(value)), ...info }
+      return { ...await savePlan(db, args.workspace, course, planSchema.parse(value)), ...info }
     },
-    save_plan: args => savePlan(db, args.workspace, db.get(args), args.plan),
+    save_plan: async args => savePlan(db, args.workspace, await db.get(args), args.plan),
     async build_course(args, signal) {
-      const course = db.get(args)
+      const course = await db.get(args)
       if (!course.plan) throw new StudioError(409, 'Un plan est nécessaire avant de construire le cours.')
       if (course.needsAlignment) throw new StudioError(409, 'Le programme a changé. Vérifiez et enregistrez le plan ou demandez un nouveau plan.')
       if (course.plan.lessons.length !== course.profile.count) throw new StudioError(409, 'Adaptez le nombre de séances du plan avant de le valider.')
       const { value, ...info } = await develop(course, course.plan, { engine: args.engine, signal })
       signal?.throwIfAborted()
       const pack = documents(course, course.plan, value)
-      return { ...db.save(args.workspace, course, { documents: pack, outdated: false }), ...info }
+      return { ...await db.save(args.workspace, course, { documents: pack, outdated: false }), ...info }
     },
-    export_documents: args => exportDocuments(db, args.workspace, db.get(args), args.format),
-    edit_document(args) {
-      const course = db.get(args)
+    export_documents: async args => exportDocuments(db, args.workspace, await db.get(args), args.format),
+    async edit_document(args) {
+      const course = await db.get(args)
       if (!course.documents) throw new StudioError(409, 'Construisez les documents avant de les modifier.')
       return db.save(args.workspace, course, { documents: { ...course.documents, [args.kind]: args.text } })
     }

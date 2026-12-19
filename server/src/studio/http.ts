@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { Postgres } from '../db/connection.js'
 import { reportedStatus } from '../http-logging.js'
 import { annotate } from '../logging.js'
 import type { Action } from './contract.js'
@@ -6,8 +7,8 @@ import { registerMcp } from './mcp.js'
 import { studioService } from './service.js'
 import { CourseStore, StudioError } from './store.js'
 
-export function registerStudio(app: FastifyInstance) {
-  const store = new CourseStore()
+export function registerStudio(app: FastifyInstance, db?: Postgres) {
+  const store = new CourseStore(db)
   const service = (req: FastifyRequest) => studioService(req.account ? store.scoped(req.account) : store)
   app.addHook('onClose', async () => store.close())
   app.post<{ Params: { action: Action } }>('/api/studio/:action', { bodyLimit: 1024 * 1024 }, async (req, reply) => {

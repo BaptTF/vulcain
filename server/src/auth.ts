@@ -2,7 +2,9 @@ import cookie from '@fastify/cookie'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import * as oidc from 'openid-client'
 import type { WebSocket } from 'ws'
+import { z } from 'zod'
 import { Accounts, loginSeconds, sessionSeconds } from './accounts.js'
+import { checkDatabase, type Postgres } from './db/connection.js'
 import { observeSocket } from './http-logging.js'
 import { annotate, log, reference, type Fields } from './logging.js'
 
@@ -58,7 +60,7 @@ function destination(target: unknown) {
   return typeof target === 'string' && /^(?:\/notes|\/(?:#(?:program|library|sequence\/[a-f0-9-]{36}\/(?:discussion|plan|course)))?)$/.test(target) ? target : '/'
 }
 
-export async function registerAuth(app: FastifyInstance, host: string) {
+export async function registerAuth(app: FastifyInstance, host: string, db?: Postgres) {
   const config = authConfig(host)
   app.get('/healthz', async () => ({ ok: true }))
   app.addHook('onRequest', async (req, reply) => {
@@ -71,7 +73,7 @@ export async function registerAuth(app: FastifyInstance, host: string) {
   }
   await app.register(cookie)
   const { issuer, client, secret, site } = config
-  const accounts = new Accounts(issuer, client)
+  const accounts = new Accounts(issuer, client, db)
   app.addHook('onClose', async () => accounts.close())
   const secure = site.startsWith('https:')
   const sessionName = `${secure ? '__Host-' : ''}vulcain`
@@ -82,18 +84,21 @@ export async function registerAuth(app: FastifyInstance, host: string) {
   const discover = () => cached ??= oidc.discovery(new URL(issuer), client, undefined, oidc.ClientSecretBasic(secret), {
     timeout: 10, execute: issuer.startsWith('http:') ? [oidc.allowInsecureRequests, oidc.enableNonRepudiationChecks] : [oidc.enableNonRepudiationChecks]
   }).catch(e => { cached = undefined; throw e })
-  const logout = (req: FastifyRequest) => {
-    const session = accounts.session(req.cookies[sessionName])
+  const logout = async (req: FastifyRequest) => {
+    const session = req.session ?? await accounts.session(req.cookies[sessionName])
     if (!session) return
-    accounts.logout(session)
+    await accounts.logout(session)
     for (const socket of sockets.get(session.digest) ?? []) socket.close(4001, 'Déconnexion')
   }
   app.get('/api/health/ready', async (_req, reply) => {
+    let stage: Fields['stage'] = 'discovery'
     try {
       await discover()
+      stage = 'storage'
+      await checkDatabase(db)
       return { ready: true }
     } catch (error) {
-      annotate({ stage: 'discovery', reason: 'oidc_failed' }, error)
+      annotate({ stage, reason: stage === 'discovery' ? 'oidc_failed' : 'storage_unavailable' }, error)
       return reply.code(503).send({ ready: false })
     }
   })
@@ -110,7 +115,7 @@ export async function registerAuth(app: FastifyInstance, host: string) {
         response_type: 'code', scope: 'openid profile email', redirect_uri: callback, state, nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier), code_challenge_method: 'S256'
       })
-      const flow = accounts.begin({ state, nonce, verifier, destination: target, loginId: req.id })
+      const flow = await accounts.begin({ state, nonce, verifier, destination: target, loginId: req.id })
       log('info', 'auth.redirect', { login_id: req.id, outcome: 'success' })
       return reply.setCookie(flowName, flow, { ...options, maxAge: loginSeconds }).redirect(url.href)
     } catch (error) {
@@ -120,7 +125,7 @@ export async function registerAuth(app: FastifyInstance, host: string) {
   })
   app.get('/auth/callback', async (req, reply) => {
     reply.clearCookie(flowName, options)
-    const pending = accounts.consume(req.cookies[flowName] ?? '')
+    const pending = await accounts.consume(req.cookies[flowName] ?? '')
     if (!pending) {
       log('warn', 'auth.login', { outcome: 'rejected', reason: 'flow_expired' })
       return reply.redirect(`/?auth=expired#ref=${req.id}`)
@@ -144,8 +149,8 @@ export async function registerAuth(app: FastifyInstance, host: string) {
       const profile = await oidc.fetchUserInfo(provider, tokens.access_token, subject)
       const name = profile.name || profile.preferred_username || 'Mon compte'
       stage = 'session'
-      const { token, owner } = accounts.signIn(subject, name, profile.email)
-      logout(req)
+      const { token, owner } = await accounts.signIn(subject, name, profile.email)
+      await logout(req)
       annotate({ actor_ref: reference(owner) })
       log('info', 'auth.login', { outcome: 'success' })
       return reply.setCookie(sessionName, token, { ...options, maxAge: sessionSeconds }).redirect(pending.destination, 303)
@@ -167,7 +172,7 @@ export async function registerAuth(app: FastifyInstance, host: string) {
       return
     }
     if (route === '/api/health/ready' || (!route?.startsWith('/api/') && route !== '/auth/logout')) return
-    const session = accounts.session(req.cookies[sessionName])
+    const session = await accounts.session(req.cookies[sessionName])
     if (route === '/api/session' && !session) return
     if (!session) {
       annotate({ reason: 'session_missing' })
@@ -186,30 +191,31 @@ export async function registerAuth(app: FastifyInstance, host: string) {
     annotate({ actor_ref: reference(session.owner) })
     req.session = session
     req.accounts = accounts
-    req.account = accounts.account(session.owner)
+    req.account = session.account
   })
 
   app.get('/api/session', async req => ({
     mode: 'oidc', user: req.account?.user ?? null, marker: req.session?.marker, until: req.session?.until
   }))
   app.post('/auth/logout', async (req, reply) => {
-    logout(req)
+    await logout(req)
     log('info', 'auth.logout', { outcome: 'success' })
     return reply.clearCookie(sessionName, options).clearCookie(flowName, options).send({ ok: true, signOut: `${issuer}/logout` })
   })
-  app.get('/api/agent-keys', async req => ({ keys: accounts.keys(req.session!.owner) }))
+  app.get('/api/agent-keys', async req => ({ keys: await accounts.keys(req.session!.owner) }))
   app.post('/api/agent-keys', async (req, reply) => {
     const name = (req.body as { name?: string })?.name
     if (typeof name !== 'string' || !name.trim() || name.length > 60) return reply.code(400).send({ error: 'Nom requis (60 caractères maximum).' })
     const owner = req.session!.owner
-    if (accounts.keys(owner).length >= 10) return reply.code(409).send({ error: 'Révoquez une clé avant d’en créer une autre.' })
-    const key = accounts.issue(owner, name.trim())
+    const key = await accounts.issue(owner, name.trim())
+    if (!key) return reply.code(409).send({ error: 'Révoquez une clé avant d’en créer une autre.' })
     log('info', 'auth.key_created', { outcome: 'success', key_ref: reference(key.id) })
     return key
   })
-  app.delete('/api/agent-keys/:id', async req => {
+  app.delete('/api/agent-keys/:id', async (req, reply) => {
     const { id } = req.params as { id: string }
-    const removed = accounts.revoke(req.session!.owner, id)
+    if (!z.uuid().safeParse(id).success) return reply.code(400).send({ error: 'Identifiant invalide.' })
+    const removed = await accounts.revoke(req.session!.owner, id)
     if (removed) log('info', 'auth.key_revoked', { outcome: 'success', key_ref: reference(id) })
     return { ok: true }
   })

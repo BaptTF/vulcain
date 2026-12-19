@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { registerStudio } from '../server/dist/studio/http.js'
+import { openDatabase } from '../server/dist/db/connection.js'
 import { registerRequestLogs } from '../server/dist/http-logging.js'
 import { createLog, requestId } from '../server/dist/logging.js'
 import { curriculum, defaultProfile, programmeKey } from '../server/dist/studio/curriculum.js'
@@ -43,7 +44,9 @@ const ref = ({ id, revision }) => ({ workspace, id, revision })
 
 try {
   delete process.env.VULCAIN_MCP_TOKEN
-  registerStudio(web)
+  const db = await openDatabase()
+  if (db) web.addHook('onClose', () => db.$client.end())
+  registerStudio(web, db)
   const base = await web.listen({ host: '127.0.0.1', port: 0 })
   assert.equal((await web.inject({ method: 'POST', url: '/mcp', payload: {} })).statusCode, 404)
   process.env.VULCAIN_MCP_TOKEN = token
@@ -55,7 +58,11 @@ try {
   const transport = new StdioClientTransport({
     command: process.execPath, args: ['server/dist/studio/stdio.js'],
     stderr: 'pipe',
-    env: { VULCAIN_HOME: home, VULCAIN_CHAT_BACKEND: 'fake', PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR, VULCAIN_LOG_LEVEL: 'debug' }
+    env: {
+      ...db && { VULCAIN_DATABASE: 'postgres', PGHOST: process.env.PGHOST, PGPORT: process.env.PGPORT,
+        PGUSER: process.env.PGUSER, PGDATABASE: process.env.PGDATABASE },
+      VULCAIN_HOME: home, VULCAIN_CHAT_BACKEND: 'fake', PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR, VULCAIN_LOG_LEVEL: 'debug'
+    }
   })
   let diagnostics = ''
   transport.stderr.on('data', chunk => { diagnostics += chunk.toString() })

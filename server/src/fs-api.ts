@@ -148,7 +148,7 @@ export function registerFsApi(app: FastifyInstance): void {
     const { theme } = req.body as { theme?: string }
     if (theme !== 'dark' && theme !== 'light') throw httpError(400, 'invalid theme')
     if (req.account) {
-      req.accounts!.theme(req.account.user.id, theme)
+      await req.accounts!.theme(req.account.user.id, theme)
       return { ok: true, theme }
     }
     const cfg = loadConfig()
@@ -229,7 +229,7 @@ export function registerFsApi(app: FastifyInstance): void {
     if (/[\\/:*?"<>|]/.test(name) || name === '__config__' || name.startsWith('.') || name.length > 80) throw httpError(400, 'Nom d’espace invalide.')
     if (req.account) {
       if (body.create !== true || body.path !== undefined || !name) throw httpError(400, 'Un nom est requis.')
-      if (!req.accounts!.createSpace(req.account.user.id, name)) throw httpError(409, 'Cet espace existe déjà.')
+      if (!await req.accounts!.createSpace(req.account.user.id, name)) throw httpError(409, 'Cet espace existe déjà.')
       return { ok: true, name }
     }
 
