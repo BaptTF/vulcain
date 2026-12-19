@@ -168,6 +168,7 @@ try {
   const ref = { workspace, id: course.id, revision: course.revision }
   await b.request('/api/studio/update_course', { ...ref, title: 'Other account' }, 'POST', 404)
   const plan = await a.request('/api/studio/plan_course', ref)
+  await b.request('/api/studio/preview_plan', { ...ref, revision: plan.revision }, 'POST', 404)
   const built = await a.request('/api/studio/build_course', { ...ref, revision: plan.revision, confirmed: true })
   const exportArgs = { ...ref, revision: built.revision, confirmed: true }
   await b.request('/api/studio/export_documents', exportArgs, 'POST', 404)

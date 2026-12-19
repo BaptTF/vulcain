@@ -48,7 +48,7 @@ const dimensions = {
     'unknown_workspace', 'file_missing', 'name_conflict', 'conflict', 'transport_failed', 'storage_unavailable'
   ],
   field: ['angles', 'axis', 'focus', 'question', 'finalTask', 'vocabulary', 'grammar', 'pronunciation',
-    'lessons', 'title', 'goal', 'skills', 'activity', 'supportId', 'criteria', 'starter', 'steps',
+    'lessons', 'title', 'goal', 'skills', 'activity', 'supportId', 'additionalSupportIds', 'input', 'items', 'printed', 'page', 'criteria', 'starter', 'steps',
     'instructions', 'answer', 'help', 'challenge', 'takeaway']
 } as const
 const counts = [

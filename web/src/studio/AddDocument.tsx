@@ -1,14 +1,26 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Check, ChevronDown, FileText, LoaderCircle, Paperclip } from 'lucide-react'
 import { getTree } from '../api'
-import { errorMessage, maxExcerptLength, media, type Support } from './api'
+import { errorMessage, maxExcerptLength, media, studio, type Support } from './api'
 import { canImport, extensions, importDocument } from './importDocument'
+import { detectMarkers, type Marker } from './manual'
 import { Modal } from './Controls'
 import type { DocumentChoice } from './DocumentMenu'
 
-const headings = { file: 'Vérifier l’extrait', notes: 'Joindre une note', text: 'Coller un texte', link: 'Ajouter un lien' }
-type Draft = Partial<Pick<Support, 'title' | 'publisher' | 'url' | 'kind' | 'note' | 'excerpt'>> & { filename?: string }
+const headings = { file: 'Vérifier le document', notes: 'Joindre une note', text: 'Coller un texte', link: 'Ajouter un lien', references: 'Repères du manuel' }
+type Draft = Partial<Pick<Support, 'title' | 'publisher' | 'url' | 'kind' | 'note' | 'excerpt'>> & {
+  filename?: string; pages?: string[]; scanned?: boolean
+}
+type Row = Marker & { selected: boolean }
+const blank: Row = { kind: 'Vidéo', title: '', locator: '', selected: true }
+const id = () => `perso-${crypto.randomUUID()}`
+
+function samples(draft: Draft) {
+  const pages = draft.pages ?? [draft.excerpt ?? '']
+  const limit = Math.min(4000, Math.floor(50000 / pages.length))
+  return pages.map(page => page.length <= limit ? page : `${page.slice(0, limit - 220)}\n…\n${page.slice(-215)}`)
+}
 
 function NotesPicker({ workspace, value, choose, disabled }: {
   workspace: string; value?: string; choose: (path: string) => void; disabled: boolean
@@ -37,23 +49,36 @@ interface Props {
   workspace: string
   choice: DocumentChoice
   forSelection?: boolean
-  add: (support: Support) => void
+  add: (supports: Support[]) => void
+  remaining: number
+  guided: boolean
   cancel: () => void
   busy?: boolean
   error?: string
 }
 
-export function AddDocument({ workspace, choice, forSelection, add, cancel, busy = false, error }: Props) {
+export function AddDocument({ workspace, choice, forSelection, add, cancel, busy = false, error, remaining, guided }: Props) {
   const method = Array.isArray(choice) ? 'file' : choice
   const [input, setInput] = useState<File[] | string | undefined>(Array.isArray(choice) ? choice : undefined)
   const [problem, setProblem] = useState('')
   const [draft, setDraft] = useState<Draft>({})
+  const [status, setStatus] = useState('')
+  const [notice, setNotice] = useState('')
+  const [rows, setRows] = useState<Row[] | undefined>(method === 'references' ? [blank] : undefined)
+  const [loading, setLoading] = useState(false)
+  const action = useRef<AbortController>()
+  useEffect(() => () => action.current?.abort(), [])
   const { title = '', excerpt = '', filename, kind = method === 'link' ? 'Document' : 'Texte' } = draft
+  const markers = useMemo(() => detectMarkers(draft.pages ?? [excerpt]), [draft.pages, excerpt])
+  const review = (items: Marker[]) => {
+    setProblem('')
+    setRows(items.map((item, i) => ({ ...item, selected: i < remaining })))
+  }
   const edit = (patch: Draft) => {
     setProblem('')
     setDraft({ ...draft, ...patch })
   }
-  const reading = !!input
+  const reading = !!input || loading
   const { getInputProps, getRootProps, isDragActive, open } = useDropzone({
     noClick: true, noKeyboard: true, onDrop: setInput, disabled: method !== 'file' || reading || busy
   })
@@ -62,38 +87,84 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
     const controller = new AbortController()
     const { signal } = controller
     setProblem('')
-    importDocument(input, workspace, signal).then(doc => {
+    setNotice('')
+    setStatus('Extraction du texte…')
+    setRows(undefined)
+    setDraft({})
+    const filename = typeof input === 'string' ? input : input[0]?.name
+    importDocument(input, workspace, signal, text => { if (!signal.aborted) setStatus(text) }).then(doc => {
       if (signal.aborted) return
-      const filename = typeof input === 'string' ? input : input[0].name
       setDraft({ ...doc, filename })
-    }).catch(e => { if (!signal.aborted) setProblem(errorMessage(e)) })
+    }).catch(e => {
+      if (signal.aborted) return
+      setDraft({ filename })
+      setProblem(errorMessage(e))
+    })
       .finally(() => { if (!signal.aborted) setInput(undefined) })
     return () => controller.abort()
   }, [input, workspace])
 
-  const ready = method === 'text' || method === 'link' || !!filename
+  const ready = !input && (method !== 'notes' || !!filename)
   const tooLong = excerpt.length > maxExcerptLength
   const address = draft.url?.trim() ?? ''
   const url = address ? URL.parse(address) : null
   const source = url?.hostname.slice(0, 150) || (method === 'notes' ? 'Mes notes' : 'Document personnel')
   const suggestedTitle = url?.hostname || excerpt.trim().split('\n', 1)[0].slice(0, 80)
-  const disabled = !ready || reading || busy || tooLong || !(method === 'link' ? address : excerpt.trim())
+  const validUrl = url && !url.username && !url.password && !/[\s<>\\]/.test(address)
+  const selected = rows?.filter(row => row.selected) ?? []
+  const disabled = !ready || reading || busy || (rows ? !selected.length || selected.length > remaining
+    : tooLong || !(method === 'link' ? address : excerpt.trim()))
+  const update = (index: number, patch: Partial<Row>) => setRows(rows?.map((row, i) => i === index ? { ...row, ...patch } : row))
+  const request = async (index: boolean) => {
+    if (reading || busy || action.current) return
+    const controller = new AbortController()
+    action.current = controller
+    const { signal } = controller
+    setLoading(true)
+    setStatus(index ? 'Repérage des supports…' : 'Lecture de la page publique…')
+    setProblem('')
+    setNotice('')
+    try {
+      if (index) {
+        const { items } = await studio('index_document', { pages: samples(draft) }, signal)
+        if (!signal.aborted) review(items.map(({ kind, title, page, printed }) => ({
+          kind, title, locator: printed ? `p. ${printed}` : draft.pages?.length ? `Page ${page}` : ''
+        })))
+      } else {
+        const result = await studio('read_page', { url: address }, signal)
+        if (signal.aborted) return
+        edit({ title: title || result.title, excerpt: result.text })
+        setNotice(result.text ? 'Texte public récupéré. Vérifiez le passage à conserver.'
+          : 'Seul le titre est accessible. Ajoutez les repères manuellement ou importez le PDF ou une capture.')
+      }
+    } catch (e) {
+      if (!signal.aborted) setProblem(errorMessage(e))
+    } finally {
+      action.current = undefined
+      if (!signal.aborted) setLoading(false)
+    }
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (disabled) return
-    if (address && (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[\s<>\\]/.test(address))) {
+    if (address && (!validUrl || !['http:', 'https:'].includes(url!.protocol))) {
       return setProblem('Utilisez une adresse http ou https sans identifiants.')
     }
-    add({
-      id: `perso-${crypto.randomUUID()}`, title: title.trim() || suggestedTitle.slice(0, 250),
+    if (rows) return add(selected.map((row, i) => ({
+      id: id(), kind: row.kind, title: row.title.trim() || `${row.kind} ${i + 1}`,
+      publisher: title.trim().slice(0, 150) || source, locator: row.locator.trim() || `N° ${i + 1}`,
+      url: address || undefined, note: 'Repère de manuel uniquement. Consulter le support original.'
+    })))
+    add([{
+      id: id(), title: title.trim() || suggestedTitle.slice(0, 250),
       publisher: draft.publisher?.trim() || source, kind,
       url: address || undefined, excerpt: excerpt.trim() || undefined,
       note: draft.note?.trim() || 'Support ajouté par le professeur.'
-    })
+    }])
   }
   const linkField = <label>Adresse du support<input type="url" placeholder="https://…" maxLength={2048} required={method === 'link'}
-    value={draft.url ?? ''} onChange={e => edit({ url: e.target.value })} /></label>
-  return <Modal title={headings[method]} close={() => { if (!busy) cancel() }}>
+    disabled={reading} value={draft.url ?? ''} onChange={e => edit({ url: e.target.value })} /></label>
+  return <Modal title={rows ? headings.references : headings[method]} wide={!!rows} close={() => { if (!busy) cancel() }}>
     <form onSubmit={submit}>
       <div className="sheet-content add-source">
         {method === 'file' && <div {...getRootProps({ className: `file-row ${isDragActive ? 'active' : ''}` })}>
@@ -103,12 +174,47 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
           <button type="button" className="ghost" onClick={open} disabled={busy || reading}>Changer de fichier</button>
         </div>}
         {method === 'notes' && <NotesPicker workspace={workspace} value={filename} disabled={busy || reading} choose={setInput} />}
-        {reading && <p role="status"><LoaderCircle className="spin" size={16} /> Extraction du texte…</p>}
-        {ready && <>
+        {reading && <p role="status"><LoaderCircle className="spin" size={16} /> {status}</p>}
+        {notice && <p className="notice">{notice}</p>}
+        {rows && <>
+          <label>Manuel ou source<input maxLength={150} value={title} placeholder={source} onChange={e => edit({ title: e.target.value })} /></label>
+          <p className="subtle">Le repérage peut être incomplet. Vérifiez l’ordre, le format et la page. Seuls les repères cochés seront joints, sans le texte du manuel.</p>
+          <div className="row-head">
+            <span className={selected.length > remaining ? 'form-error' : 'subtle'}>{selected.length} / {remaining} sélectionnés</span>
+            <button type="button" className="ghost" onClick={() => setRows(rows.map((row, i) => ({ ...row, selected: !selected.length && i < remaining })))}>
+              {selected.length ? 'Tout décocher' : 'Tout cocher'}
+            </button>
+          </div>
+          {rows.map((row, i) => <div key={i} className="reference-row">
+            <input type="checkbox" aria-label={`Retenir le support ${i + 1}`} checked={row.selected} onChange={e => update(i, { selected: e.target.checked })} />
+            <select aria-label={`Format ${i + 1}`} value={row.kind} onChange={e => update(i, { kind: e.target.value as Support['kind'] })}>
+              {media.map(m => <option key={m}>{m}</option>)}
+            </select>
+            <input aria-label={`Titre ${i + 1}`} placeholder="Titre facultatif" maxLength={250} value={row.title} onChange={e => update(i, { title: e.target.value })} />
+            <input aria-label={`Page ${i + 1}`} placeholder="Page" maxLength={160} value={row.locator} onChange={e => update(i, { locator: e.target.value })} />
+          </div>)}
+          <button className="ghost inline" type="button" disabled={rows.length >= 48} onClick={() => setRows([...rows, blank])}>Ajouter un repère</button>
+          {method !== 'references' && <button type="button" className="ghost inline" onClick={() => setRows(undefined)}>Revenir à l’extrait</button>}
+        </>}
+        {ready && !rows && !loading && <>
           {method === 'link' && <>
             {linkField}
-            <p className="subtle">Vulcain ne lit pas la page. Collez un extrait pour travailler sur son texte.</p>
+            <button className="secondary inline" type="button" disabled={!validUrl || url?.protocol !== 'https:' || busy || !!excerpt} onClick={() => void request(false)}>Lire la page publique</button>
+            <p className="subtle">Lecture sur demande uniquement, en HTTPS, sans connexion. Vous pouvez aussi garder le lien seul.</p>
           </>}
+          {draft.scanned && <p className="notice">Texte reconnu sur cet appareil{draft.pages && draft.pages.length > 1 && ` · ${draft.pages.length} pages`}. Vérifiez les titres et les numéros de page.</p>}
+          <section className="manual-options">
+            <b>Utiliser le manuel sans le recopier</b>
+            {!!markers.length && <>
+              <p className="subtle">{markers.length} repère{markers.length > 1 ? 's possibles' : ' possible'} sur cet appareil. Aucun envoi du texte.</p>
+              <button className="secondary" type="button" disabled={busy} onClick={() => review(markers)}>Voir les repères détectés</button>
+            </>}
+            {!guided && !!excerpt.trim() && <>
+              <p className="subtle">Le repérage envoie au modèle des passages du texte ci-dessous (50 000 caractères maximum), pas le fichier. Retirez les données personnelles.</p>
+              <button className="secondary" type="button" disabled={busy} onClick={() => void request(true)}>Repérer les supports avec l’IA</button>
+            </>}
+            <button className="ghost" type="button" disabled={busy} onClick={() => { setRows([blank]); setProblem('') }}>Saisir les repères</button>
+          </section>
           <div className="form-grid">
             <label>Titre<input name="title" value={title} maxLength={250} placeholder={suggestedTitle || 'Titre du document'} onChange={e => edit({ title: e.target.value })} /></label>
             <label>Source ou auteur<input name="publisher" maxLength={150} placeholder={source} value={draft.publisher ?? ''} onChange={e => edit({ publisher: e.target.value })} /></label>
@@ -120,10 +226,10 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
                 {excerpt.length.toLocaleString('fr-FR')} / {maxExcerptLength.toLocaleString('fr-FR')}
               </span>
             </div>
-            <textarea id="excerpt" value={excerpt} onChange={e => edit({ excerpt: e.target.value })} rows={5}
+            <textarea id="excerpt" value={excerpt} onChange={e => edit({ excerpt: e.target.value, pages: undefined })} rows={5}
               aria-describedby="excerpt-size" aria-invalid={tooLong}
               placeholder={method === 'link' ? 'Facultatif' : 'Collez ou écrivez votre texte ici…'} />
-            {tooLong && <p role="alert" className="form-error">Raccourcissez l’extrait avant de le joindre.</p>}
+            {tooLong && <p role="alert" className="form-error">Utilisez les repères du manuel ou raccourcissez l’extrait pour le joindre.</p>}
           </div>
           <p className="subtle">L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA. Vérifiez les droits et retirez les données personnelles.</p>
           <details>
@@ -141,7 +247,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
         <button type="button" className="ghost" disabled={busy} onClick={cancel}>{forSelection ? 'Retour' : 'Annuler'}</button>
         {ready && <button className="primary" disabled={disabled}>
           {busy ? <LoaderCircle className="spin" /> : forSelection ? <Check /> : <Paperclip />}
-          {forSelection ? 'Ajouter à la sélection' : 'Joindre le document'}
+          {forSelection ? 'Ajouter à la sélection' : rows ? 'Joindre les repères' : 'Joindre le document'}
         </button>}
       </footer>
     </form>

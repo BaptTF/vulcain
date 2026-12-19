@@ -46,3 +46,10 @@ for (const [name, relSrc, outName] of sources) {
 }
 
 if (failed) process.exit(1)
+
+const ocr = path.join(destDir, 'ocr')
+fs.mkdirSync(ocr, { recursive: true })
+const copy = (pkg, name) => fs.copyFileSync(path.join(resolvePkgDir(pkg), name), path.join(ocr, path.basename(name)))
+copy('tesseract.js', 'dist/worker.min.js')
+copy('@tesseract.js-data/eng', '4.0.0_best_int/eng.traineddata.gz')
+for (const suffix of ['', '-simd', '-relaxedsimd']) copy('tesseract.js-core', `tesseract-core${suffix}-lstm.wasm.js`)

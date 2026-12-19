@@ -71,8 +71,9 @@ function typst(text: string, kind: DocKind) {
   return lines.join('\n\n')
 }
 
-export function DocumentsView({ workspace, course, save }: {
+export function DocumentsView({ workspace, course, save, onSelect }: {
   workspace: string; course: Course; save: (kind: DocKind, text: string, revision: number) => Promise<boolean>
+  onSelect: (kind: DocKind) => void
 }) {
   const [kind, setKind] = useState<DocKind>('teacher')
   const [draft, setDraft] = useState<{ text: string; revision: number }>()
@@ -129,7 +130,7 @@ export function DocumentsView({ workspace, course, save }: {
     <div className="docs">
       {course.outdated && <p className="notice">Ces fiches correspondent à une ancienne version. Validez le plan mis à jour pour les reconstruire.</p>}
       <div className="document-nav">
-        <div className="segments">{docKinds.map(key => <button key={key} aria-pressed={key === kind} onClick={() => { setKind(key); setError('') }}>{docName[key]}</button>)}</div>
+        <div className="segments">{docKinds.map(key => <button key={key} aria-pressed={key === kind} onClick={() => { setKind(key); onSelect(key); setError('') }}>{docName[key]}</button>)}</div>
         <div className="buttons document-actions">
           <div className="document-tools">
             <button className="icon-button" disabled={loading} aria-label="Modifier la fiche" title="Modifier la fiche" onClick={() => { setError(''); setDraft({ text, revision: course.revision }) }}><FilePenLine /></button>

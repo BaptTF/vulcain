@@ -1,6 +1,8 @@
 import type { Course, Lesson, LessonDetails, Plan, Support } from './contract.js'
 import { curriculum, type Skill } from './curriculum.js'
-import { fold, type Topic } from './topics.js'
+import { fold, topicFor, type Topic } from './topics.js'
+import { languageDetails, languageLessons, situation } from './language.js'
+import { exploration, groupMaterials, lessonSources, materials } from './materials.js'
 
 function scaffolding(target: string) {
   if (target === 'A1') return {
@@ -77,24 +79,22 @@ function followUp(index: number, count: number, target: string) {
   return { challenge, takeaway: `Complete: ${frame}` }
 }
 
-export function collegePlan(course: Course, topic: Topic | undefined, axis: number, task: string, finalSkill: Skill): Plan {
+export function collegePlan(course: Course, topic: Topic | undefined, axis: number, task: string, finalSkill: Skill, scene: ReturnType<typeof situation>): Plan {
   const { count } = course.profile
   const { target } = curriculum(course.profile)
   const support = scaffolding(target)
-  const lessons = Array.from({ length: count }, (_, i): Lesson => {
+  const lessons = course.supports.length ? groupMaterials(course.supports, count).map((group, i): Lesson => {
     const step = stage(i, count)
     const [title, goal, activity] = step
-    const source = course.supports[i]
-    const reception: Skill = source?.kind === 'Audio' || source?.kind === 'Vidéo' ? 'CO' : 'CE'
     const skills: Skill[] = step === finish || step === rehearsal ? [finalSkill, 'MED']
       : [i === 2 ? 'MED' : 'EOI', i === 6 ? 'EE' : 'EOC']
-    if (source) skills.unshift(reception)
-    return { title, goal, activity, skills, supportId: source?.id ?? '' }
-  })
+    const start = group.length ? `Dans l’ordre, ${exploration(group)}. ` : ''
+    return { title, goal: `${goal} ${support.grammar}`, activity: `${start}${activity}`, ...lessonSources(group, skills) }
+  }) : languageLessons(course, scene, finalSkill)
   const vocabulary = topic?.vocabulary ?? 'a place, a name, a picture, a word, a detail, a story'
   return {
     angles: [{ axis, focus: topic?.focus ?? course.title }],
-    question: topic?.question ?? 'What can we show our partner class?',
+    question: topic?.question ?? (course.supports.length ? 'What can we show our partner class?' : scene.question),
     finalTask: `${task} ${support.task}`,
     vocabulary: target === 'A1' ? vocabulary.split(', ').slice(0, 4).join(', ') : vocabulary,
     grammar: [topic?.grammar, support.grammar].filter(Boolean).join(' '),
@@ -132,17 +132,20 @@ export function collegeReply(course: Course, plan: Plan, message: string) {
     return `${context}\n\n${support.help}\n\n- Amorce : *${support.frame}*\n- Pour aller plus loin : *${support.challenge}*`
   }
   const intro = source ? `**${source.title}** · ${source.publisher}\n\n*${prompt(source, guide.target)}*`
-    : 'Choisissez un lieu ou un personnage anglophone, puis ajoutez une image légendée ou un extrait court dans Supports.'
+    : `Exemple créé pour la classe : *${plan.lessons[0].input}*`
   return `${context}\n\n${guide.axisLabel} ${axis} · ${guide.axes[axis - 1].title} — ${focus}\n\n${intro}\n\n${support.help}\n\n**Tâche possible** · ${plan.finalTask}\n\nPréférez-vous une production orale ou écrite ?`
 }
 
 export function collegeDetails(course: Course, plan: Plan): LessonDetails {
   const { target } = curriculum(course.profile)
+  const scene = situation(course, topicFor(`${course.title} ${course.brief}`, course.profile))
   const support = scaffolding(target)
   const written = plan.lessons.at(-1)?.skills.includes('EE')
   return {
     lessons: plan.lessons.map((lesson, i) => {
-      const source = course.supports.find(s => s.id === lesson.supportId)
+      const resources = materials(lesson, course.supports)
+      const [source] = resources
+      if (!source && lesson.input) return languageDetails(plan, i, target, scene)
       const final = i === plan.lessons.length - 1
       const practice = stage(i, plan.lessons.length)[3]
       const instruction = final ? plan.finalTask : practice
@@ -152,8 +155,8 @@ export function collegeDetails(course: Course, plan: Plan): LessonDetails {
           : 'Réactiver deux mots de la séance précédente sans le cahier, puis vérifier à deux.',
         steps: source?.note ?? (final ? 'Relire les critères. Laisser un essai avant le passage ou la remise du travail.'
           : `Modéliser un exemple au tableau : ${support.frame} Faire reformuler la consigne par un binôme.`),
-        instructions: source ? `${prompt(source, target)} ${instruction}` : instruction,
-        answer: [source?.teacherKey, final ? `Vérifier le lien avec « ${plan.question} ». ${support.criterion}`
+        instructions: [...resources.map(s => prompt(s, target)), instruction].join(' '),
+        answer: [...resources.map(s => s.teacherKey), final ? `Vérifier le lien avec « ${plan.question} ». ${support.criterion}`
           : !source?.teacherKey ? 'Accepter toute information vérifiable dans le support ou les notes. Faire montrer l’indice au partenaire.' : ''].filter(Boolean).join(' '),
         help: final ? 'Laisser choisir deux mots-clés à garder sous les yeux. En cas de blocage, autoriser une reprise avec le modèle.'
           : i === 0 ? support.help : `Faire compléter en binôme, puis reprendre individuellement : ${support.frame}`,

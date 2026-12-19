@@ -1,8 +1,15 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, FilePenLine, ListChecks, Paperclip, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { curriculum, gradeName, sessionCount, skillName, skills, type Course, type Plan, type Report } from './api'
+import { curriculum, gradeName, materials, references, sessionCount, skillName, skills, supportIds, type Course, type Generation, type Lesson, type Plan, type Report, type Support } from './api'
 import { Modal, OfficialLinks, Outcomes } from './Controls'
 import { SourceLink } from './Supports'
+
+function LessonMaterials({ item, supports }: { item: Lesson; supports: Support[] }) {
+  return <>
+    {materials(item, supports).map(s => <p key={s.id} className="lesson-source"><b>{s.kind}</b> · <SourceLink source={s} /></p>)}
+    {item.input && <details className="lesson-input"><summary>Exemple de langue · créé pour la classe</summary><p lang="en">{item.input}</p></details>}
+  </>
+}
 
 export function PlanEditor({ course, close, save, error, busy }: {
   course: Course; close: () => void; save: (p: Plan) => void; error: string; busy: boolean
@@ -54,11 +61,16 @@ export function PlanEditor({ course, close, save, error, busy }: {
               </div>
               <div className="form-grid">
                 <label>Titre<input required maxLength={160} value={item.title} onChange={e => lesson(i, { title: e.target.value })} /></label>
-                <label>Support<select value={item.supportId} onChange={e => lesson(i, { supportId: e.target.value })}>
-                  <option value="">Sans support spécifique</option>
-                  {course.supports.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+                <label>Ajouter un support<select value="" onChange={e => lesson(i, references([...supportIds(item), e.target.value]))}>
+                  <option value="" disabled>Choisir dans le corpus…</option>
+                  {course.supports.map(s => <option key={s.id} value={s.id} disabled={supportIds(item).includes(s.id)}>{s.kind} · {s.title} {s.locator}</option>)}
                 </select></label>
               </div>
+              {materials(item, course.supports).map(s => <div key={s.id} className="row-head">
+                <span>{s.kind} · <SourceLink source={s} /></span>
+                <button type="button" className="ghost" onClick={() => lesson(i, references(supportIds(item).filter(id => id !== s.id)))}>Retirer</button>
+              </div>)}
+              <label>Exemple de langue en anglais (facultatif)<textarea rows={2} maxLength={900} value={item.input ?? ''} onChange={e => lesson(i, { input: e.target.value || undefined })} /></label>
               <label>Objectif<input required maxLength={600} value={item.goal} onChange={e => lesson(i, { goal: e.target.value })} /></label>
               <label>Activité<textarea rows={3} required maxLength={1200} value={item.activity} onChange={e => lesson(i, { activity: e.target.value })} /></label>
               <div className="skills">{skills.map(skill => {
@@ -144,16 +156,14 @@ export function PlanView({ course, report, edit, build, regenerate, supports, do
         </div>
       </div>
       {plan.lessons.map((item, i) => {
-        const support = course.supports.find(s => s.id === item.supportId)
         return (
           <article className="lesson" key={i}>
             <span className="lesson-number">{String(i + 1).padStart(2, '0')}</span>
             <div>
               <div className="row-head"><h3>{item.title}</h3><span className="time"><Clock3 size={14} />{course.profile.minutes} min</span></div>
               <p>{item.goal}</p><p className="subtle">{item.activity}</p>
-              <div className="skills">{item.skills.map(skill => <span key={skill} title={skillName[skill]}>{skill}</span>)}
-                {support && <SourceLink source={support} />}
-              </div>
+              <LessonMaterials item={item} supports={course.supports} />
+              <div className="skills">{item.skills.map(skill => <span key={skill} title={skillName[skill]}>{skill}</span>)}</div>
             </div>
           </article>
         )
@@ -166,4 +176,46 @@ export function PlanView({ course, report, edit, build, regenerate, supports, do
       </footer>
     </div>
   )
+}
+
+export function PlanProposal({ course, preview, instruction, setInstruction, close, request, accept, busy, stop, error }: {
+  course: Course; preview?: Generation; instruction: string; setInstruction: (s: string) => void; close: () => void
+  request: (target?: number) => void; accept: () => void; busy: string; stop: () => void; error: string
+}) {
+  const [target, setTarget] = useState(0)
+  const plan = preview?.plan
+  const guide = curriculum(preview?.profile ?? course.profile)
+  return <Modal title={plan ? 'Proposition à vérifier' : 'Proposer une modification'} wide={!!plan} close={busy ? stop : close}>
+    <div className="sheet-content proposal">
+      {plan && preview ? <>
+        {preview.engine === 'guided' && <p>{preview.warning || 'Mode guidé · Proposition locale à vérifier.'} {target ? 'Seule la mise en pratique orale ou écrite est adaptée.' : ''}</p>}
+        <p className="notice">Rien n’a été modifié. Si vous acceptez, {target ? `seule la séance ${target} changera` : 'cette proposition remplacera le plan'}. Les fiches existantes seront conservées.</p>
+        {!target && <>
+          <p>{guide.grade} · {guide.language} · {sessionCount(plan.lessons.length)} de {preview.profile.minutes} min</p>
+          <h3>{plan.question}</h3>
+          {plan.angles.map(a => <p key={a.axis}>{guide.axisLabel} {a.axis} · {a.focus}</p>)}
+          <p><b>Tâche finale</b> · {plan.finalTask}</p>
+          <p><b>Lexique</b> · {plan.vocabulary}</p><p><b>Grammaire</b> · {plan.grammar}</p><p><b>Phonologie</b> · {plan.pronunciation}</p>
+        </>}
+        {plan.lessons.map((item, i) => (!target || target === i + 1) && <div key={i}>
+          <h3>{i + 1}. {item.title}</h3><p>{item.skills.join(' · ')} · {item.goal}</p><p>{item.activity}</p>
+          <LessonMaterials item={item} supports={course.supports} />
+          {course.plan?.lessons[i] && <details><summary>Voir l’ancienne séance</summary><p>{course.plan.lessons[i].goal}</p><p>{course.plan.lessons[i].activity}</p></details>}
+        </div>)}
+      </> : <>
+        <p>La discussion et votre consigne serviront à préparer un aperçu. Vous pourrez l’accepter ou l’annuler.</p>
+        <label>Partie à retravailler<select value={target} disabled={!!busy} onChange={e => setTarget(Number(e.target.value))}>
+          <option value="0">Plan entier</option>
+          {!course.needsAlignment && course.plan?.lessons.map((l, i) => <option key={i} value={i + 1}>Séance {i + 1} · {l.title}</option>)}
+        </select></label>
+        <label>Consigne facultative<textarea rows={3} maxLength={6000} disabled={!!busy} value={instruction} onChange={e => setInstruction(e.target.value)} /></label>
+      </>}
+      {busy && <p role="status">{busy}</p>}
+    </div>
+    <footer className="sheet-actions">
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <button className="ghost" onClick={busy ? stop : close}>{busy ? 'Arrêter' : 'Annuler'}</button>
+      <button className="primary" disabled={!!busy} onClick={() => plan ? accept() : request(target || undefined)}>{plan ? 'Appliquer la proposition' : 'Prévisualiser'}</button>
+    </footer>
+  </Modal>
 }

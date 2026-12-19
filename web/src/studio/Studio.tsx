@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, ChevronRight, CircleHelp, ListChecks, LoaderCircle, Menu, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, CircleHelp, ListChecks, LoaderCircle, Menu, MessageCircle, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { getMeta, setTheme, type Meta } from '../api'
 import { AccountButton } from '../Account'
 import { identity, storageKey } from '../identity'
@@ -7,16 +7,16 @@ import WorkspaceModal from '../components/WorkspaceModal'
 import { toast, Toaster } from 'sonner'
 import { Composer, Inspiration } from './Composer'
 import { AddDocument } from './AddDocument'
-import { Modal, Settings, withGrade } from './Controls'
+import { Settings, withGrade } from './Controls'
 import { DocumentMenu, type DocumentChoice } from './DocumentMenu'
 import { DocumentsView, Markdown } from './Documents'
 import { Library, ProgrammePage } from './Pages'
-import { PlanEditor, PlanView, Review } from './Plan'
+import { PlanEditor, PlanProposal, PlanView, Review } from './Plan'
 import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
 import { SourceLink, Supports } from './Supports'
 import {
   curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, maxSupports, ref, sessionCount, studio,
-  type Course, type Generation, type Profile, type Report, type Summary, type Support
+  docName, type Course, type DocKind, type Generation, type Profile, type Report, type Summary, type Support
 } from './api'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/newsreader'
@@ -45,6 +45,7 @@ function initialProfile(workspace: string) {
 
 function documentPrompt(items: Support[]) {
   if (!items.length) return ''
+  if (items.some(s => s.locator)) return 'Prépare une séquence en suivant les repères du manuel dans l’ordre. Indique les supports et leurs pages sans inventer leur contenu. '
   return items.length === 1 ? `Prépare une séquence à partir de « ${items[0].title} ». ` : 'Prépare une séquence à partir des documents joints. '
 }
 
@@ -74,6 +75,11 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   const [warning, setWarning] = useState('')
   const [busy, setBusy] = useState('')
   const [pending, setPending] = useState('')
+  const [chat, setChat] = useState(false)
+  const [document, setDocument] = useState<DocKind>('teacher')
+  const [preview, setPreview] = useState<Generation>()
+  const [instruction, setInstruction] = useState('')
+  const panel = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const action = useRef<AbortController>()
@@ -95,6 +101,9 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     const url = next.page === 'notes' ? '/notes' : `/${hash}`
     if (location.pathname + location.hash !== url) history.pushState(null, '', url)
     setRoute(next)
+    setPreview(undefined)
+    setChat(false)
+    setDocument('teacher')
     setOverlay(null)
     setRail(false)
     if (next.page !== 'notes') {
@@ -122,11 +131,13 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   }
   const modal = (value: Overlay) => {
     if (busy) return
+    if (value === 'replan') setInstruction(message)
     setRail(false)
     setError('')
     setOverlay(value)
   }
   const close = () => {
+    setPreview(undefined)
     setError('')
     setOverlay(null)
   }
@@ -169,26 +180,30 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   }, [workspace, course])
 
   useEffect(() => {
-    const viewport = scroll.current
+    const viewport = step !== 'discussion' && chat ? panel.current : scroll.current
     if (!viewport) return
+    if (step !== 'discussion' && !chat) return
     const turns = viewport.querySelectorAll('.user-turn')
     const lastTurn = turns[turns.length - 1]
     if (!lastTurn) viewport.scrollTop = 0
     else lastTurn.scrollIntoView({ block: 'start' })
-  }, [id, page, step, course?.messages.length, pending])
+  }, [id, page, step, course?.messages.length, pending, chat])
+
+  useEffect(() => { if (step !== 'discussion' && scroll.current) scroll.current.scrollTop = 0 }, [id, page, step])
 
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !overlay) {
         if (rail) setRail(false)
         if (busy) action.current?.abort()
+        else if (!rail) setChat(false)
       }
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [overlay, rail, busy])
 
-  const run = async (label: string, task: (signal: AbortSignal) => Promise<Generation>, target?: Step) => {
+  const run = async (label: string, task: (signal: AbortSignal) => Promise<Generation>, target?: Step | 'preview') => {
     if (action.current) return false
     const controller = new AbortController()
     action.current = controller
@@ -198,6 +213,10 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     try {
       const { engine, warning, ...result } = await task(controller.signal)
       if (controller.signal.aborted) return false
+      if (target === 'preview') {
+        setPreview({ ...result, engine, warning })
+        return true
+      }
       setCurrent(result)
       if (target) show(result.id, target)
       setWarning(warning ?? (engine === 'guided' ? 'Mode guidé · Proposition locale à adapter à votre classe.' : ''))
@@ -216,8 +235,8 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
 
   const send = async (plan: boolean, text: string) => {
     if (busy || (!text && !course)) return
-    if (plan && course?.plan && overlay !== 'replan') {
-      setOverlay('replan')
+    if (plan && course?.plan) {
+      modal('replan')
       return
     }
     close()
@@ -235,8 +254,8 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
       setPending(text)
       return plan
         ? studio('plan_course', { ...ref(workspace, draft), engine, instruction: course ? text || undefined : undefined }, signal)
-        : studio('discuss_course', { ...ref(workspace, draft), message: text, engine }, signal)
-    }, plan ? 'plan' : 'discussion')
+        : studio('discuss_course', { ...ref(workspace, draft), message: text, engine, document: step === 'course' ? document : undefined }, signal)
+    }, plan ? 'plan' : undefined)
     if (!done && text) setMessage(text)
   }
 
@@ -275,12 +294,21 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   const composer = <Composer value={message} setValue={text => {
     setMessage(text)
     if (!course) setDetected(detectProfile(text, selection.grade))
-  }} inputRef={input} planMode={planMode} setPlanMode={setPlanMode} profile={active}
-  setProfile={course ? undefined : setProfile} onSubmit={() => void send(planMode, message.trim())}
+  }} inputRef={input} planMode={step === 'discussion' && planMode} setPlanMode={setPlanMode} profile={active}
+  setProfile={course ? undefined : setProfile} onSubmit={() => void send(step === 'discussion' && planMode, message.trim())}
   supports={supports} onRemove={course ? undefined : key => saveSupports(attachments.filter(s => s.id !== key))}
   documentMenu={documentMenu} onDrop={full ? openSources : addDocument} openSupports={openSources}
   stop={busy ? () => action.current?.abort() : undefined} />
   const stepIndex = Object.keys(steps).indexOf(step)
+  const thread = course && <>
+    {course.messages[0]?.text !== course.brief && pending !== course.brief && <div className="user-turn">{course.brief}</div>}
+    {course.messages.map((m, index) => m.role === 'user'
+      ? <div className="user-turn" key={index}>{m.text}</div>
+      : <div className="assistant-turn" key={index}>
+        <div className="agent-label"><img src="/art/vulcain.svg" alt="" />Vulcain</div><Markdown text={m.text} />
+      </div>)}
+    {pending && <div className="user-turn">{pending}</div>}
+  </>
   const notification = error || warning
   return (
     <div className={`studio ${rail ? 'rail-toggled' : ''}`} data-appearance={dark ? 'night' : 'day'}>
@@ -316,6 +344,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
             ))}
           </div>
           <button className="profile-line" onClick={() => modal('settings')}>{gradeName[active.grade]} {guide.language} · {guide.target} · {sessionCount(active.count)} <SlidersHorizontal size={15} /></button>
+          {step !== 'discussion' && <button className="secondary discuss" aria-expanded={chat} onClick={() => setChat(!chat)}><MessageCircle />Discuter avec Vulcain</button>}
         </div>}
         {notification && !overlay && <div className={`status-line ${error ? 'is-error' : ''}`} role={error ? 'alert' : 'status'}>
           {notification}<button className="icon-button" aria-label="Masquer" onClick={() => { setError(''); setWarning('') }}><X /></button>
@@ -323,7 +352,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
         {busy && <div className="status-line working" role="status"><LoaderCircle className="spin" size={17} />{busy}<button className="ghost" onClick={() => action.current?.abort()}>Arrêter</button></div>}
         {page === 'notes' ? <Suspense fallback={<div className="loading"><LoaderCircle className="spin" /></div>}>
           <Notes workspace={workspace} theme={dark ? 'dark' : 'light'} choose={choose} focusSession={focusSession} prepare={support => saveSupports([support])} />
-        </Suspense> : <div className="studio-scroll" ref={scroll}>
+        </Suspense> : <div className="studio-work"><div className="studio-scroll" ref={scroll}>
           {page === 'atelier' && !id && <div className="home-wrap">
             <div className="home">
               <img className="mast-art" src="/art/desk.svg" alt="" />
@@ -340,13 +369,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
           {page === 'program' && <ProgrammePage workspace={workspace} profile={selection} set={setProfile} prepare={launch} />}
           {id && !course && !error && <div className="loading"><LoaderCircle className="spin" /></div>}
           {course && step === 'discussion' && <div className="thread">
-            {!course.messages.length && !pending && <div className="user-turn">{course.brief}</div>}
-            {course.messages.map((m, index) => m.role === 'user'
-              ? <div className="user-turn" key={index}>{m.text}</div>
-              : <div className="assistant-turn" key={index}>
-                <div className="agent-label"><img src="/art/vulcain.svg" alt="" />Vulcain</div><Markdown text={m.text} />
-              </div>)}
-            {pending && <div className="user-turn">{pending}</div>}
+            {thread}
             {!busy && <>
               <section className="thread-sources">
                 <div className="row-head"><h3>Supports retenus</h3><button className="ghost" onClick={openSources}>Gérer les supports <ChevronRight size={16} /></button></div>
@@ -360,14 +383,22 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
             </>}
           </div>}
           {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} documentMenu={documentMenu} />}
-          {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course}
+          {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course} onSelect={setDocument}
             save={(kind, text, revision) => run('Enregistrement…', signal => studio('edit_document', { workspace, id: course.id, revision, kind, text }, signal))} />}
+        </div>
+        {chat && course && step !== 'discussion' && <aside className="discussion-panel" aria-label="Discussion avec Vulcain">
+          <div className="row-head"><h3>{step === 'course' ? docName[document] : 'Plan'} · Discussion</h3><button className="icon-button" aria-label="Fermer la discussion" onClick={() => setChat(false)}><X /></button></div>
+          <div className="panel-thread" ref={panel} aria-live="polite">{thread}</div>
+          <p className="subtle">Discuter ne modifie ni le plan ni les fiches.{step === 'course' && !guided && ' La fiche ouverte est partagée avec l’assistant.'}</p>
+          <button className="ghost" disabled={!!busy} onClick={() => modal('replan')}><ListChecks />Proposer une modification</button>
+          {composer}
+        </aside>}
         </div>}
         {course && step === 'discussion' && <div className="thread-foot">{composer}</div>}
       </main>
-      {overlay && typeof overlay === 'object' && <AddDocument workspace={workspace} choice={overlay.document} busy={!!busy} error={error}
-        cancel={close} add={support => saveSupports([...supports, support])} />}
-      {(overlay === 'sources' || overlay === 'explore') && <Supports initial={supports} explore={overlay === 'explore'} profile={active} close={close} workspace={workspace} busy={!!busy} error={error}
+      {overlay && typeof overlay === 'object' && <AddDocument workspace={workspace} choice={overlay.document} busy={!!busy} error={error} guided={guided} remaining={maxSupports - supports.length}
+        cancel={close} add={items => saveSupports([...supports, ...items])} />}
+      {(overlay === 'sources' || overlay === 'explore') && <Supports initial={supports} explore={overlay === 'explore'} profile={active} close={close} workspace={workspace} busy={!!busy} error={error} guided={guided}
         initialQuery={course && !course.supports.length ? course.title : ''} onSave={saveSupports} />}
       {overlay === 'settings' && <Settings initial={active} guided={guided} close={close} courseTitle={course?.title}
         onSave={values => {
@@ -387,13 +418,14 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
         close()
         void run('Construction des trois fiches…', signal => studio('build_course', { ...ref(workspace, course), confirmed: true, engine }, signal), 'course')
       }} />}
-      {overlay === 'replan' && course && <Modal title="Reproposer un plan" close={close}>
-        <div className="sheet-content">
-          <p>Un nouveau plan sera préparé à partir de la discussion. Il remplacera le plan actuel, sans effacer les fiches existantes.</p>
-          <label>Consigne facultative<textarea rows={3} maxLength={6000} value={message} onChange={e => setMessage(e.target.value)} /></label>
-        </div>
-        <footer className="sheet-actions"><button className="ghost" onClick={close}>Annuler</button><button className="primary" onClick={() => void send(true, message.trim())}>Remplacer le plan</button></footer>
-      </Modal>}
+      {overlay === 'replan' && course && <PlanProposal course={course} preview={preview} instruction={instruction} setInstruction={setInstruction}
+        busy={busy} stop={() => action.current?.abort()} error={error} close={close}
+        request={lesson => void run('Préparation de l’aperçu…', signal => studio('preview_plan', {
+          ...ref(workspace, course), lesson, instruction: instruction.trim() || undefined, engine
+        }, signal), 'preview')}
+        accept={() => preview?.plan && void run('Enregistrement du plan…', signal => studio('save_plan', {
+          ...ref(workspace, preview), plan: preview.plan!, profile: preview.profile, instruction: instruction.trim() || undefined
+        }, signal), 'plan')} />}
       {overlay === 'help' && <Help close={close} />}
       {overlay === 'mcp' && <Agents close={close} />}
       {!identity.user && <WorkspaceModal open={folders} onSelect={choose} onClose={() => setFolders(false)} />}

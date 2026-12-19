@@ -9,9 +9,10 @@ const icons = { Texte: FileText, Image, Audio: Headphones, Vidéo: Video, Docume
 const formats = media.map(k => [k, k] as [string, string])
 
 export function SourceLink({ source }: { source: Support }) {
+  const title = [source.title, source.locator].filter(Boolean).join(' · ')
   return source.url
-    ? <a target="_blank" href={source.url} rel="noreferrer">{source.title} <ExternalLink size={14} /></a>
-    : <span>{source.title}</span>
+    ? <a target="_blank" href={source.url} rel="noreferrer">{title} <ExternalLink size={14} /></a>
+    : <span>{title}</span>
 }
 
 function SourceCard({ source, selected, toggle }: { source: Support; selected: boolean; toggle: () => void }) {
@@ -36,9 +37,9 @@ function SourceCard({ source, selected, toggle }: { source: Support; selected: b
   )
 }
 
-export function Supports({ initial, explore, profile, onSave, close, initialQuery = '', workspace, busy: saving, error }: {
+export function Supports({ initial, explore, profile, onSave, close, initialQuery = '', workspace, busy: saving, error, guided }: {
   initial: Support[]; profile: Profile; onSave: (items: Support[]) => void; close: () => void; initialQuery?: string
-  workspace: string; explore: boolean; busy: boolean; error: string
+  workspace: string; explore: boolean; busy: boolean; error: string; guided: boolean
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [kind, setKind] = useState('')
@@ -78,8 +79,8 @@ export function Supports({ initial, explore, profile, onSave, close, initialQuer
     }
   }, [query, profile.grade, profile.year, kind, axis, web, tab, adding])
 
-  if (adding) return <AddDocument workspace={workspace} choice={adding} forSelection cancel={() => setAdding(undefined)} add={s => {
-    toggle(s)
+  if (adding) return <AddDocument workspace={workspace} choice={adding} guided={guided} remaining={maxSupports - selected.length} forSelection cancel={() => setAdding(undefined)} add={items => {
+    setSelected([...selected, ...items])
     setAdding(undefined)
     setTab('chosen')
   }} />

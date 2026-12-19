@@ -1,0 +1,37 @@
+import type { Lesson, Support } from './contract.js'
+import type { Skill } from './curriculum.js'
+
+export function supportIds(lesson: Lesson) {
+  return lesson.supportId ? [lesson.supportId, ...lesson.additionalSupportIds ?? []] : []
+}
+
+export function references([supportId = '', ...rest]: string[]) {
+  return { supportId, additionalSupportIds: rest.length ? rest : undefined }
+}
+
+export function materials(lesson: Lesson, supports: Support[]) {
+  return supportIds(lesson).flatMap(id => supports.filter(s => s.id === id))
+}
+
+export function groupMaterials(supports: Support[], count: number) {
+  const groups: Support[][] = []
+  for (const item of supports) {
+    const last = groups.at(-1)
+    if (last && item.locator && last[0].locator === item.locator && last[0].publisher === item.publisher) last.push(item)
+    else groups.push([item])
+  }
+  const slots = Math.min(groups.length, count)
+  return Array.from({ length: count }, (_, i) => i < slots
+    ? groups.slice(Math.ceil(i * groups.length / slots), Math.ceil((i + 1) * groups.length / slots)).flat()
+    : [])
+}
+
+export function lessonSources(group: Support[], skills: Skill[]) {
+  const reception = group.map((s): Skill => ['Audio', 'Vidéo'].includes(s.kind) ? 'CO' : 'CE')
+  return { skills: [...new Set([...reception, ...skills])], ...references(group.map(s => s.id)) }
+}
+
+export function exploration(group: Support[]) {
+  const verbs = { Audio: 'écouter l’audio', Vidéo: 'visionner la vidéo', Texte: 'lire le texte', Image: 'observer l’image', Document: 'parcourir le document' }
+  return group.map((s, i) => `${verbs[s.kind]} ${i + 1}`).join(', puis ')
+}

@@ -65,9 +65,9 @@ export function Help({ close }: { close: () => void }) {
     <div className="sheet-content">
       <h3>1. Partir d’une idée ou d’un document</h3>
       <p>Choisissez le niveau, la langue et le nombre de séances. Décrivez votre projet ou cliquez sur « Ajouter un document » pour importer un PDF, un fichier Word ou texte, choisir une note, coller un extrait ou ajouter un lien. Vous pouvez aussi glisser un fichier sur la zone de message.</p>
-      <p>Relisez l’extrait avant de le joindre : il apparaîtra sur la fiche élève. Pour trouver d’autres documents, ouvrez « Supports ».</p>
+      <p>Pour les scans et captures, la reconnaissance du texte se fait sur cet appareil. Relisez l’extrait avant de le joindre : il apparaîtra sur la fiche élève. Pour garder seulement l’ordre des supports, utilisez les repères du manuel. La lecture d’un lien public et le repérage par IA se font sur demande.</p>
       <h3>2. Discuter ou planifier</h3>
-      <p>Échangez avec Vulcain, puis demandez un plan. Le mode plan permet de passer directement à cette étape. Ajustez les axes, l’ordre des séances et le corpus.</p>
+      <p>Échangez avec Vulcain, puis demandez un plan. Le mode plan permet de passer directement à cette étape. Depuis le plan ou les fiches, « Discuter avec Vulcain » ouvre la conversation sur place. Prévisualisez une modification de séance ou du plan avant de l’appliquer.</p>
       <h3>3. Valider et construire</h3>
       <p>Vérifiez le programme et les sources. Une fois le cours construit, ouvrez une fiche et téléchargez-la en Word, PDF ou Markdown. La flèche à côté de Word regroupe les trois fiches dans un fichier ZIP, corrigé professeur compris.</p>
       <h3>4. Partir de vos notes</h3>

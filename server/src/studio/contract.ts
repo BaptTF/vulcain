@@ -26,17 +26,22 @@ export const supportSchema = z.strictObject({
   studentPrompt: text(600).optional(),
   teacherKey: text(800).optional(),
   excerpt: text(maxExcerptLength).optional(),
+  locator: text(160).optional(),
   reviewed: z.boolean().optional()
-}).refine(s => s.url || s.excerpt, 'Ajouter un lien ou un extrait.')
+}).refine(s => s.url || s.excerpt || s.locator, 'Ajouter un lien, un repère ou un extrait.')
 const supports = z.array(supportSchema).max(maxSupports).refine(
   rows => new Set(rows.map(s => s.id)).size === rows.length,
   'Un même support ne peut être ajouté qu’une fois.'
-)
-const lessonSchema = z.strictObject({
+).refine(rows => rows.reduce((size, s) => size + (s.excerpt?.length ?? 0), 0) <= 120000, 'Limitez le total des extraits à 120 000 caractères.')
+export const lessonSchema = z.strictObject({
   title: text(160), goal: text(600), activity: text(1200),
+  input: text(900).optional(),
+  additionalSupportIds: z.array(supportId).max(maxSupports - 1).optional(),
   skills: z.array(z.enum(skills)).min(1).max(6).refine(s => new Set(s).size === s.length, 'Activité langagière en double.'),
   supportId: z.union([supportId, z.literal('')])
-})
+}).refine(({ supportId, additionalSupportIds: others = [] }) =>
+  !others.length || (!!supportId && new Set([supportId, ...others]).size === others.length + 1),
+'Choisissez des supports distincts et un support principal.')
 export const planSchema = z.strictObject({
   angles: z.array(z.strictObject({ axis, focus: text(400) })).min(1).max(2)
     .refine(rows => rows.length === 1 || rows[0].axis !== rows[1].axis, 'Choisir deux axes différents.'),
@@ -56,6 +61,10 @@ export type Profile = z.infer<typeof profile>
 export type Support = z.infer<typeof supportSchema>
 export type Plan = z.infer<typeof planSchema>
 export type Lesson = Plan['lessons'][number]
+export const inventorySchema = z.object({
+  items: z.array(z.object({ title: text(160), kind: z.enum(media), page: z.int().positive(), printed: text(18).optional() })).min(1).max(48)
+})
+export type Inventory = z.infer<typeof inventorySchema>
 export type Documents = Record<typeof docKinds[number], string>
 export type Copies = { folder: string; files: Documents }
 export type Turn = { role: 'user' | 'assistant'; text: string }
@@ -85,6 +94,7 @@ const workspace = text(250)
 const locate = { workspace, id: z.uuid() }
 const modify = { ...locate, revision: z.int().positive().describe('Révision courante retournée par get_course.') }
 const engine = z.enum(['model', 'guided']).optional().describe('guided : sans modèle externe. Par défaut : assistant configuré, sinon mode guidé.')
+const instruction = text(6000).optional()
 const selection = { grade: z.enum(grades).optional(), year: year.optional(), axis: axis.optional() }
 export const inputs = {
   list_workspaces: z.strictObject({}),
@@ -93,6 +103,10 @@ export const inputs = {
     query: text(350).optional(), ...selection, kind: z.enum(media).optional(),
     web: z.boolean().optional().describe('Ajouter les résultats non vérifiés du moteur configuré, après accord du professeur.')
   }),
+  read_page: z.strictObject({ url: publicUrl }),
+  index_document: z.strictObject({
+    pages: z.array(z.string().max(4000)).min(1).max(100).refine(p => p.some(t => t.trim()) && p.join('').length <= 50000, 'Vérifiez les passages à analyser (50 000 caractères maximum).')
+  }),
   list_courses: z.strictObject({ workspace }),
   get_course: z.strictObject(locate),
   check_course: z.strictObject(locate),
@@ -100,9 +114,10 @@ export const inputs = {
     workspace, brief: text(6000), title: text(160).optional(), profile: profile.partial().optional(), supports: supports.optional()
   }),
   update_course: z.strictObject({ ...modify, title: text(160).optional(), archived: z.boolean().optional(), profile: profile.partial().optional(), supports: supports.optional() }),
-  discuss_course: z.strictObject({ ...modify, message: text(6000), engine }),
-  plan_course: z.strictObject({ ...modify, instruction: text(6000).optional(), engine }),
-  save_plan: z.strictObject({ ...modify, plan: planSchema }),
+  discuss_course: z.strictObject({ ...modify, message: text(6000), document: z.enum(docKinds).optional(), engine }),
+  plan_course: z.strictObject({ ...modify, instruction, engine }),
+  preview_plan: z.strictObject({ ...modify, instruction, lesson: z.int().min(1).max(10).optional(), engine }),
+  save_plan: z.strictObject({ ...modify, plan: planSchema, instruction, profile: profile.optional() }),
   build_course: z.strictObject({ ...modify, confirmed: z.literal(true).describe('Uniquement après accord explicite du professeur sur cette révision du plan.'), engine }),
   edit_document: z.strictObject({ ...modify, kind: z.enum(docKinds), text: text(100000) }),
   export_documents: z.strictObject({
@@ -117,6 +132,8 @@ export interface Results {
   list_workspaces: { workspaces: string[] }
   get_curriculum: Programme
   search_supports: Search
+  read_page: { title: string; text: string }
+  index_document: Inventory
   list_courses: { courses: Summary[] }
   get_course: Course
   check_course: Report
@@ -124,6 +141,7 @@ export interface Results {
   update_course: Course
   discuss_course: Generation
   plan_course: Generation
+  preview_plan: Generation
   save_plan: Course
   build_course: Generation
   edit_document: Course

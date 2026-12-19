@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it'
 import type { Course, Documents, LessonDetails, Plan, Support } from './contract.js'
 import { curriculum, docKinds, docName, skillName, type DocKind } from './curriculum.js'
+import { materials } from './materials.js'
 
 export const sheetMarkdown = new MarkdownIt({ html: false, breaks: true }).disable('image')
 export const docxMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -14,7 +15,7 @@ function line(value: string) {
 function credit(source: Support) {
   const title = line(source.title)
   const name = source.url ? `[${title}](<${source.url}>)` : title
-  return [name, line(source.publisher), source.date && line(source.date)].filter(Boolean).join(' · ')
+  return [name, source.locator && line(source.locator), line(source.publisher), source.date && line(source.date)].filter(Boolean).join(' · ')
 }
 
 export function documents(course: Course, plan: Plan, details: LessonDetails): Documents {
@@ -36,24 +37,29 @@ export function documents(course: Course, plan: Plan, details: LessonDetails): D
     `- Phonologie : ${line(plan.pronunciation)}`, `## Repères par activité · ${guide.target}`, guide.targetNote,
     `- Réception : ${guide.outcomes.reception}`, `- Production : ${guide.outcomes.production}`,
     `- Médiation et interaction : ${guide.outcomes.interaction}`, '## Corpus à préparer',
-    ...supports.map(s => `- ${credit(s)} · ${line(s.note)}${s.rights ? ` ${line(s.rights)}` : ''}`),
-    supports.length ? 'Vérifier les extraits, les conditions de diffusion et l’accessibilité avant le cours.' : 'Choisir et contextualiser un document authentique avant utilisation.'
+    ...supports.map(s => `- ${s.kind} · ${credit(s)} · ${line(s.note)}${s.rights ? ` ${line(s.rights)}` : ''}`),
+    supports.length ? 'Vérifier les extraits, les conditions de diffusion et l’accessibilité avant le cours.' : 'Les exemples de langue sont créés pour la classe, sans attribution à une source authentique.'
   ]
   const student = [
     `# ${line(title)}`, 'Name: ..............................................     Class: ..................     Date: ..................',
     `## ${question}`, `**Your project** · ${project}`, `**Word bank** · ${line(plan.vocabulary)}`
   ]
-  for (const s of supports) {
-    if (s.excerpt) student.push(`### ${credit(s)}`, s.excerpt.split('\n').map(p => `> ${line(p)}`).join('\n'))
+  const printed = new Set<string>()
+  const media = { Vidéo: 'Video', Image: 'Image', Audio: 'Audio', Texte: 'Text', Document: 'Document' }
+  function handout(s: Support) {
+    student.push(`**${media[s.kind]}** · ${credit(s)}`)
+    if (s.excerpt && !printed.has(s.id)) student.push(s.excerpt.split('\n').map(p => `> ${line(p)}`).join('\n'))
+    printed.add(s.id)
   }
   plan.lessons.forEach((lesson, i) => {
     const d = details.lessons[i]
-    const support = supports.find(s => s.id === lesson.supportId)
-    const material = support ? credit(support) : ''
+    const resources = materials(lesson, supports)
     teacher.push(
       `## Séance ${i + 1} · ${line(lesson.title)}`,
       `${minutes} min · ${lesson.skills.map(s => skillName[s]).join(' · ')}`,
-      `**Objectif** · ${line(lesson.goal)}`, material && `**Support** · ${material}`,
+      `**Objectif de langue** · ${line(lesson.goal)}`,
+      ...resources.map((s, index) => `**${index + 1}. ${s.kind}** · ${credit(s)}`),
+      lesson.input ? `**Exemple créé pour la classe${lesson.skills.includes('CO') ? ' · à lire à voix haute' : ''}** · ${line(lesson.input)}` : '',
       `- ${warm} min · Mise en route : ${line(d.starter)}`,
       `- ${study} min · Exploration : ${line(d.steps)}`,
       `- ${practice} min · Mise en pratique : ${line(lesson.activity)}`,
@@ -61,12 +67,19 @@ export function documents(course: Course, plan: Plan, details: LessonDetails): D
       `**Consigne** · ${line(d.instructions)}`, `**Corrigé indicatif** · ${line(d.answer)}`,
       `**Étayage** · ${line(d.help)}`, `**Prolongement** · ${line(d.challenge)}`
     )
+    student.push(`## ${i + 1}. ${line(lesson.title)}`)
+    resources.forEach(handout)
+    if (lesson.input) student.push(`**Classroom example**\n\n> ${line(lesson.input)}`)
     student.push(
-      `## ${i + 1}. ${line(lesson.title)}`, material && `**Source** · ${material}`,
       line(d.instructions), `**Go further** · ${line(d.challenge)}`,
       `**Exit ticket** · ${line(d.takeaway)}`, '.......................................................................................................................'
     )
   })
+  const extra = supports.filter(s => s.excerpt && !printed.has(s.id))
+  if (extra.length) {
+    student.push('## Additional reading')
+    extra.forEach(handout)
+  }
   teacher.push('## Repères officiels', guide.annualRule, ...guide.references.map(r => `- [${r.title}](${r.url})`),
     `[Activités langagières · ${guide.grade} ${guide.language}](${guide.outcomesSource})`)
   const assessment = [

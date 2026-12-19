@@ -5,4 +5,5 @@ dist
 .git
 *.log
 web/public/assets/*.wasm
+web/public/assets/ocr/
 docker/docker-compose.yml

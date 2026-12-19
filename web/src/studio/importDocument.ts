@@ -1,6 +1,8 @@
 import { readFile, readFileBytes } from '../api'
+import type { Worker } from 'tesseract.js'
 
-export const extensions = ['.pdf', '.docx', '.txt', '.md', '.markdown']
+export const extensions = ['.pdf', '.docx', '.txt', '.md', '.markdown', '.jpg', '.jpeg', '.png', '.webp']
+const image = /\.(jpe?g|png|webp)$/i
 export const canImport = (name: string) => extensions.some(ext => name.toLowerCase().endsWith(ext))
 export const maxFileMB = 10
 const maxTextLength = 250000
@@ -8,25 +10,89 @@ const tooLong = 'Ce document est trop long à importer. Copiez et collez seuleme
 
 class ImportError extends Error {}
 
-async function pdfText(data: Uint8Array, signal: AbortSignal) {
+type Progress = (status: string) => void
+const maxSide = 1800
+
+function recognition(signal: AbortSignal, progress: Progress) {
+  let worker: Worker | undefined
+  const close = () => {
+    signal.removeEventListener('abort', close)
+    void worker?.terminate()
+    worker = undefined
+  }
+  const read = async (canvas: HTMLCanvasElement, label: string) => {
+    signal.throwIfAborted()
+    progress(`Reconnaissance du texte sur cet appareil · ${label}`)
+    if (!worker) {
+      const { createWorker } = await import('tesseract.js')
+      const base = `${location.origin}/assets/ocr`
+      worker = await createWorker('eng', 1, {
+        workerPath: `${base}/worker.min.js`, workerBlobURL: false, corePath: base, langPath: base,
+        errorHandler: () => close()
+      })
+      signal.throwIfAborted()
+      signal.addEventListener('abort', close, { once: true })
+    }
+    const result = await worker.recognize(canvas)
+    return result.data.text.trim()
+  }
+  return { read, close }
+}
+
+async function photoText(file: File, read: ReturnType<typeof recognition>['read']) {
+  const bitmap = await createImageBitmap(file)
+  try {
+    const canvas = document.createElement('canvas')
+    const scale = Math.min(2, maxSide / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.ceil(bitmap.width * scale)
+    canvas.height = Math.ceil(bitmap.height * scale)
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return await read(canvas, 'Image')
+  } finally {
+    bitmap.close()
+  }
+}
+
+async function pdfText(data: Uint8Array, signal: AbortSignal, ocr: ReturnType<typeof recognition>, progress: Progress) {
   const { pdfjs } = await import('../pdf-worker')
   signal.throwIfAborted()
   const task = pdfjs.getDocument({ data, isEvalSupported: false, useWorkerFetch: false })
   try {
     const pdf = await task.promise
     if (pdf.numPages > 100) throw new ImportError(tooLong)
-    let text = ''
+    const pages: string[] = []
+    let total = 0
+    let scanned = false
     for (let i = 1; i <= pdf.numPages; i++) {
       signal.throwIfAborted()
+      const label = `Page ${i} sur ${pdf.numPages}`
+      progress(label)
       const page = await pdf.getPage(i)
       const { items } = await page.getTextContent()
+      let text = ''
       for (const item of items) {
         if ('str' in item) text += item.str + (item.hasEOL ? '\n' : '')
       }
-      text += '\n'
-      if (text.length > maxTextLength) throw new ImportError(tooLong)
+      if (!text.trim() || /^\s*\d{1,4}\s*$/.test(text)) {
+        const size = page.getViewport({ scale: 1 })
+        const viewport = page.getViewport({ scale: maxSide / Math.max(size.width, size.height) })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.ceil(viewport.width)
+        canvas.height = Math.ceil(viewport.height)
+        await page.render({ canvas, viewport }).promise
+        text = await ocr.read(canvas, label)
+        canvas.width = canvas.height = 0
+        scanned = true
+      }
+      page.cleanup()
+      pages.push(text.trim())
+      total += text.length
+      if (total > maxTextLength) throw new ImportError(tooLong)
     }
-    return text
+    return { pages, scanned }
   } finally {
     await task.destroy()
   }
@@ -57,31 +123,33 @@ async function wordText(data: Uint8Array) {
 }
 
 async function workspaceFile(workspace: string, path: string) {
-  const data = /\.(docx|pdf)$/i.test(path) ? await readFileBytes(workspace, path) : await readFile(workspace, path)
+  const data = /\.(docx|pdf)$/i.test(path) || image.test(path) ? await readFileBytes(workspace, path) : await readFile(workspace, path)
   if (data === null) throw new Error()
   return new File([typeof data === 'string' ? data : new Uint8Array(data)], path.split('/').pop()!)
 }
 
-export async function importDocument(input: File[] | string, workspace: string, signal: AbortSignal) {
+export async function importDocument(input: File[] | string, workspace: string, signal: AbortSignal, progress: Progress) {
+  const ocr = recognition(signal, progress)
   try {
     if (Array.isArray(input) && input.length !== 1) throw new ImportError('Choisissez un seul fichier à la fois.')
     const file = typeof input === 'string' ? await workspaceFile(workspace, input) : input[0]
-    if (!canImport(file.name)) throw new ImportError('Format non pris en charge. Choisissez un PDF, un DOCX, un TXT ou un Markdown, ou collez un extrait.')
+    if (!canImport(file.name)) throw new ImportError('Format non pris en charge. Choisissez un PDF, une image, un DOCX, un TXT ou un Markdown, ou collez un extrait.')
     if (file.size > maxFileMB * 1024 * 1024) throw new ImportError(`Ce fichier dépasse ${maxFileMB} Mo. Collez plutôt un extrait.`)
     const data = new Uint8Array(await file.arrayBuffer())
-    const pdf = /\.pdf$/i.test(file.name)
-    const text = pdf ? await pdfText(data, signal)
+    const photo = image.test(file.name)
+    const pdf = /\.pdf$/i.test(file.name) ? await pdfText(data, signal, ocr, progress) : undefined
+    const text = pdf ? pdf.pages.join('\n\n') : photo ? await photoText(file, ocr.read)
       : /\.docx$/i.test(file.name) ? await wordText(data)
       : new TextDecoder('utf-8', { fatal: true }).decode(data)
     if (text.includes('\0')) throw new Error()
     if (text.length > maxTextLength) throw new ImportError(tooLong)
     const excerpt = text.replace(/\r\n?/g, '\n').trim()
-    if (!excerpt) throw new ImportError(pdf
-      ? 'Aucun texte sélectionnable dans ce PDF. Pour un document scanné, collez un extrait.'
-      : 'Aucun texte à importer. Choisissez un autre fichier ou collez un extrait.')
-    return { title: file.name.replace(/\.[^.]+$/, '').trim().slice(0, 250), excerpt }
+    if (!excerpt) throw new ImportError('Aucun texte reconnu. Décrivez le support ou collez un extrait ci-dessous.')
+    return { title: file.name.replace(/\.[^.]+$/, '').trim().slice(0, 250), excerpt, pages: pdf?.pages ?? [excerpt], scanned: photo || pdf?.scanned }
   } catch (e) {
     if (e instanceof ImportError) throw e
-    throw new Error('Lecture impossible. Vérifiez que le fichier est lisible et non protégé, ou collez un extrait.')
+    throw new Error('Lecture impossible. Vérifiez le fichier ou collez un extrait ci-dessous.')
+  } finally {
+    ocr.close()
   }
 }

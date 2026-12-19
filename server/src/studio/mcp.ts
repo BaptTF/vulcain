@@ -13,6 +13,9 @@ const descriptions: Record<Action, string> = {
   list_workspaces: 'Lister les espaces pédagogiques disponibles, sans chemins ni configuration.',
   get_curriculum: 'Anglais, de la sixième à la terminale. Préciser profile.grade, language et year (rentrée). Lire les axes ou thèmes du cycle 4, repères CECRL, règles et sources BO. Avec workspace : progression du groupe.',
   search_supports: 'Trouver des documents anglophones et des pistes d’exploitation. Pour filtrer par axe ou thème, reprendre grade, year et le numéro axis du programme. Recherche locale par défaut, web sur demande explicite.',
+  read_page: 'Lire une page publique HTTPS sur demande explicite. Aucun cookie ni script.',
+  index_document: 'Repérer les supports d’un manuel. Transmet le texte des pages au modèle après accord du professeur.',
+  preview_plan: 'Prévisualiser une révision du plan ou d’une séance (numérotée à partir de 1), sans enregistrer. Utiliser save_plan uniquement après accord.',
   list_courses: 'Lister les séquences actives et archivées, leurs étapes et révisions.',
   get_course: 'Lire une séquence, le dialogue, le corpus, le plan et les fiches Markdown lorsqu’elles existent.',
   check_course: 'Examiner la progression de la classe et les points à vérifier. Ne certifie ni la conformité ni les droits de diffusion.',
@@ -73,11 +76,11 @@ export function createMcp(service: StudioService) {
     contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(grades.map(grade => curriculum({ ...defaultProfile(), grade }))) }]
   }))
   for (const action of Object.keys(inputs) as Action[]) {
-    const readOnlyHint = /^(list|get|search|check)_/.test(action)
+    const readOnlyHint = /^(list|get|search|check|read|index|preview)_/.test(action)
     server.registerTool(action, {
       description: descriptions[action],
       inputSchema: inputs[action],
-      annotations: { readOnlyHint, destructiveHint: !readOnlyHint && !['create_course', 'export_documents'].includes(action), openWorldHint: ['search_supports', 'discuss_course', 'plan_course', 'build_course'].includes(action) }
+      annotations: { readOnlyHint, destructiveHint: !readOnlyHint && !['create_course', 'export_documents'].includes(action), openWorldHint: ['read_page', 'index_document', 'preview_plan', 'search_supports', 'discuss_course', 'plan_course', 'build_course'].includes(action) }
     }, async (args: unknown, { signal }: { signal: AbortSignal }) => {
       const _meta = { request_id: traces.getStore()?.fields.request_id }
       try {

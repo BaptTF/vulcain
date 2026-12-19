@@ -1,7 +1,9 @@
-import type { Course, Lesson, LessonDetails, Plan, Profile, Support } from './contract.js'
+import type { Course, LessonDetails, Plan, Profile, Support } from './contract.js'
 import { collegeDetails, collegePlan, collegeReply } from './college-guided.js'
 import { curriculum, gradeLevel, gradeName, isCollege, programmeKey, type Grade, type Skill } from './curriculum.js'
 import { fold, topicFor } from './topics.js'
+import { languageDetails, languageLessons, situation } from './language.js'
+import { materials } from './materials.js'
 
 const lessonNumbers = ['une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix']
 const collegeNames: Record<string, Grade> = {
@@ -49,6 +51,7 @@ export function shortTitle(brief: string, profile: Profile) {
 
 function project(messages: string[], fallback: string, college: boolean) {
   const choices: [RegExp, string, string, Skill][] = [
+    [/\b(table ronde|round table)\b/, 'Run a round table. Present one claim, ask another speaker to clarify it, then agree on what still needs checking.', 'Take turns. Ask one question and answer a friend.', 'EOI'],
     [/\b(podcast|audio|radio)\b/, 'Record a short podcast for the school radio. Open with the question, explain two pieces of evidence and end with your own answer.', 'Record a short podcast for our class radio.', 'EOC'],
     [/\b(debat|debate|joute|reunion|dialogue|interview)\b/, 'Hold a class debate. Use two details from the documents, respond to a different view and agree on a closing statement.', 'Talk to a partner. Ask a question and listen. Swap roles.', 'EOI'],
     [/\b(affiche|poster|exposition)\b/, 'Design a poster for our school exhibition. Write a headline, two evidence-based captions and a question for the audience.', 'Make a poster for our class. Add a title and labels.', 'EE'],
@@ -71,59 +74,30 @@ const cue: Record<Support['kind'], string> = {
   Document: 'Identify the source, audience and purpose. Select one detail that helps you answer the key question.'
 }
 
-function lessonSeries(course: Course, finalSkill: Skill, question: string): Lesson[] {
-  const { count } = course.profile
-  const rows: Lesson[] = []
-  const add = (title: string, goal: string, activity: string, skills: Skill[], support?: Support) =>
-    rows.push({ title, goal, activity, skills, supportId: support?.id ?? '' })
-  const input = (s?: Support): Skill => s?.kind === 'Audio' || s?.kind === 'Vidéo' ? 'CO' : 'CE'
-  const [first, second] = course.supports
-  if (count > 1) add('First impressions', 'Formuler des hypothèses et justifier une première lecture.',
-    `Révéler le support progressivement. Classer les indices en deux colonnes : “I notice” et “I wonder”. Poser la question : ${question}`, [input(first), 'EOI'], first)
-  const practice: [string, string, string, Skill[]][] = [
-    ['Read between the lines', 'Prélever des indices et en déduire un point de vue.', 'Par deux, relier trois indices à l’intention de l’auteur. Faire justifier une interprétation concurrente.', [input(second ?? first), 'MED']],
-    ['Another perspective', 'Reformuler pour un camarade qui n’a pas vu le document.', 'En groupes experts, préparer une explication sans reprendre les mots de la source, puis confronter les interprétations.', ['MED', 'EOI']],
-    ['The language lab', 'S’approprier les outils de langue du projet.', 'Repérer deux tournures dans le corpus et modifier un paramètre : époque, locuteur ou destinataire. Lire les deux versions à voix haute.', ['EE', 'EOC']],
-    ['Whose voice is missing?', 'Mettre à distance le point de vue d’un auteur.', 'Identifier un acteur peu représenté. Rédiger une question à son intention et distinguer ce que le document permet ou non d’affirmer.', ['CE', 'EE']],
-    ['A minute to convince', 'Construire un argument en temps limité.', 'Tirer une objection au sort. Préparer un argument étayé et réagir à la reformulation d’un pair.', ['EOI', 'EOC']],
-    ['Fact or opinion?', 'Distinguer faits et jugements.', 'Trier les affirmations du groupe. Rattacher chaque fait à une source et nuancer deux jugements.', ['CE', 'MED']],
-    ['The editorial meeting', 'Hiérarchiser les idées du groupe.', 'Confronter trois titres possibles et négocier la sélection de deux indices décisifs pour le public visé.', ['EE', 'EOI']],
-    ['Peer review', 'Améliorer la précision de sa production.', 'Échanger les brouillons et signaler une réussite et une ambiguïté. Corriger la formulation puis expliquer le changement.', ['MED', 'EE']]
-  ]
-  for (let i = 1; i < count - 1; i++) {
-    const support = course.supports[i]
-    if (i === count - 2 && count >= 4) {
-      add('From evidence to a draft', 'Préparer la tâche finale à partir des documents.', 'Organiser deux idées et deux indices. Tester une première version en binôme ; préciser une référence et améliorer une transition.', [finalSkill, 'MED'])
-    } else add(...practice[i - 1], support)
-  }
-  add(count === 1 ? 'From clues to a conclusion' : 'Your turn', 'Répondre à la problématique en autonomie.',
-    'Faire présenter la production au public prévu. Les pairs relèvent une preuve convaincante et posent une question. Terminer par une autoévaluation.', [finalSkill, 'MED'], count === 1 ? first : count === 2 ? second : undefined)
-  return rows
-}
-
 export function guidedPlan(course: Course, instruction = ''): Plan {
   const { title, profile, brief, messages } = course
   const guide = curriculum(profile)
   const topic = topicFor(`${title} ${brief}`, profile)
+  const scene = situation(course, topic)
+  const alone = !course.supports.length
   const latest = [instruction, ...messages.filter(m => m.role === 'user').reverse().map(m => m.text), brief]
   const namedAxis = latest.map(t => fold(t).match(/\b(?:axe|theme) ([1-6])\b/)).find(Boolean)
   const axis = namedAxis && +namedAxis[1] <= guide.axes.length
-    ? +namedAxis[1] : topic?.axes[programmeKey(profile.grade, profile.year)] ?? 1
+    ? +namedAxis[1] : topic?.axes[programmeKey(profile.grade, profile.year)] ?? (scene.news && gradeLevel(profile.grade) === 'terminale' ? 4 : 1)
   const matched = topic && topic.sources.slice(0, 2).every(id => course.supports.some(s => s.id === id))
   if (isCollege(profile.grade)) {
-    const fallback = matched ? topic.task : 'Show our partner class one thing you learned. Use a picture or a word card.'
+    const fallback = matched ? topic.task : alone ? 'Tell our partner class two things you learned. Ask a question.' : 'Show our partner class one thing you learned. Use a picture or a word card.'
     const { task, skill } = project(latest, fallback, true)
-    return collegePlan(course, topic, axis, task, skill)
+    return collegePlan(course, topic, axis, task, skill, scene)
   }
-  const fallback = matched ? topic.task : `Present “${title}” at your school’s English club. Select two pieces of evidence and explain how they have changed your point of view.`
+  const fallback = matched ? topic.task : alone ? scene.task : 'Present your findings at the English club. Explain how two details from the selected material shaped your view.'
   const { task, skill } = project(latest, fallback, false)
-  const question = topic?.question ?? `What different stories can we tell about “${title}”?`
   const result: Plan = {
-    question, finalTask: task, angles: [{ axis, focus: topic?.focus ?? title.slice(0, 400) }],
-    vocabulary: topic?.vocabulary ?? 'a point of view, evidence, to suggest, to contrast, to challenge, a bias',
-    grammar: topic?.grammar ?? 'Justifier avec because, nuancer avec might, opposer deux idées avec whereas.',
-    pronunciation: topic?.pronunciation ?? 'Accentuer les mots porteurs de sens et marquer une pause entre les arguments.',
-    lessons: lessonSeries(course, skill, question)
+    question: scene.question, angles: [{ axis, focus: scene.focus }],
+    finalTask: alone ? task.replace(/from (?:the documents|a source)/g, 'from the classroom examples') : task,
+    vocabulary: scene.vocabulary, grammar: scene.grammar,
+    pronunciation: topic?.pronunciation ?? 'Accentuer les mots porteurs de sens et marquer une pause entre deux idées.',
+    lessons: languageLessons(course, scene, skill)
   }
   if (guide.target === 'B2') {
     result.grammar += ' Introduire une concession avec although ou even if, puis préciser la portée de son argument.'
@@ -134,19 +108,28 @@ export function guidedPlan(course: Course, instruction = ''): Plan {
     result.vocabulary = result.vocabulary.split(',').slice(0, 4).join(',')
     result.grammar = 'Relier des phrases courtes avec and, but et because. Poser une question simple à un pair.'
     result.finalTask += ' Use short sentences and the word bank.'
-    if (guide.target === 'A1+') result.finalTask = 'Show a partner a detail from a document. Name it and describe it in three short sentences. Ask one simple question.'
+    if (guide.target === 'A1+') result.finalTask = 'Tell a partner one detail. Describe it in three short sentences. Ask one simple question.'
   }
   return result
 }
 
 export function guidedReply(course: Course, message: string) {
+  const number = fold(message).match(/\bseance (?:n )?(\d+)\b/)
+  const item = course.plan?.lessons[Number(number?.[1] ?? 1) - 1]
+  if (item && course.plan) {
+    const words = fold(message)
+    const tip = /prononciation|phono|accent/.test(words) ? course.plan.pronunciation
+      : /aide|differenci|difficul/.test(words) ? guidedDetails(course, course.plan).lessons[Number(number?.[1] ?? 1) - 1].help
+      : item.activity
+    return `**${item.title}** · ${item.goal}\n\n${tip}\n\n${item.input ? `Exemple : *${item.input}*` : 'Faire reformuler un indice en anglais à un camarade, puis comparer les formulations.'}\n\nLe mode guidé ne modifie pas le plan.`
+  }
   const proposal = guidedPlan(course, message)
   if (isCollege(course.profile.grade)) return collegeReply(course, proposal, message)
   const guide = curriculum(course.profile)
   const { axis, focus } = proposal.angles[0]
   const doc = course.supports[0]
   const context = `${gradeName[course.profile.grade]} ${course.profile.language} · cible annuelle ${guide.target}`
-  const support = doc ? `**${doc.title}** — ${doc.note}` : 'Je n’ai pas de document sélectionné. Choisissez un support anglophone ou ajoutez votre propre extrait.'
+  const support = doc ? `**${doc.title}** — ${doc.note}` : `Sans document, partons d’un exemple créé pour la classe : *${proposal.lessons[0].input}*\n\n${proposal.lessons[0].goal}`
   const words = fold(message)
   if (/\b(differencier|differenciation|difficultes?|fragiles?|heterogenes?)\b/.test(words)) {
     return `**Deux niveaux d’aide** pour « ${course.title} » :\n\n- Donner une banque de mots (${proposal.vocabulary}) et l’amorce « I notice … so I think … ».\n- Pour aller plus loin, faire nuancer le même argument avec « Yet … » et chercher une limite du document.\n\nSouhaitez-vous terminer par un oral ou une production écrite ?`
@@ -171,9 +154,12 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
     ? 'Hiérarchiser les arguments, reformuler une objection et y répondre en nuançant sa conclusion.'
     : basic ? 'Relier des énoncés simples et compréhensibles avec and, but ou because.' : 'Articuler le propos, développer un exemple et nuancer un point de vue.'
   const count = plan.lessons.length
+  const scene = situation(course, topicFor(`${course.title} ${course.brief}`, course.profile))
   return {
     lessons: plan.lessons.map((lesson, i) => {
-      const source = course.supports.find(s => s.id === lesson.supportId)
+      const resources = materials(lesson, course.supports)
+      const [source] = resources
+      if (!source && lesson.input) return languageDetails(plan, i, target, scene)
       const final = i === count - 1
       const previous = plan.lessons[i - 1]?.title
       const starters = [
@@ -181,7 +167,7 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
         `Sans notes, reconstituer trois mots de « ${previous} » et les réutiliser dans une phrase.`,
         `Donner 30 secondes pour reformuler la question « ${plan.question} » à un pair. Recueillir deux réponses provisoires.`
       ]
-      const prompt = source?.studentPrompt ?? (source ? cue[source.kind] : '')
+      const prompt = [...new Set(resources.map(s => s.studentPrompt ?? cue[s.kind]))].join(' ')
       const practice = [
         'Choose one piece of evidence from your notes. Say where it came from and what it suggests.',
         'Sort three pieces of evidence into facts and opinions. Justify one choice.',
@@ -202,12 +188,12 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
       const task = rehearsal
         ? 'Outline your final project. Link two points to specific clues. Test your first version with a partner and improve one transition.'
         : practice[i] ?? 'Read your partner’s draft. Name a strength and suggest a more precise phrase.'
-      const instructions = final ? `${prompt ? `${prompt} ` : ''}${plan.finalTask}` : prompt || task
+      const instructions = [prompt, final ? plan.finalTask : task].filter(Boolean).join(' ')
       return {
         starter: final && i > 0 ? 'Annoncer les critères. En binôme, donner un argument et nommer la source qui permet de l’étayer.' : starters[i % starters.length],
-        steps: source?.note ?? (final ? 'Distribuer la grille de réussite. Prévoir un premier essai puis une reprise après retour d’un pair.' : 'Attribuer les rôles de rapporteur et de vérificateur. Les inverser pour la deuxième proposition.'),
+        steps: resources.map(s => s.note).join(' ') || (final ? 'Distribuer la grille de réussite. Prévoir un premier essai puis une reprise après retour d’un pair.' : 'Attribuer les rôles de rapporteur et de vérificateur. Les inverser pour la deuxième proposition.'),
         instructions,
-        answer: source?.teacherKey ?? (final
+        answer: resources.map(s => s.teacherKey).filter(Boolean).join(' ') || (final
           ? `Attendre une prise de position sur « ${plan.question} », un indice attribué et une explication du lien entre les deux. Accepter les lectures divergentes si elles sont étayées.`
           : `Distinguer observation et hypothèse. Faire citer un indice précis${source ? ` de « ${source.title} »` : ''} ; refuser une intention prêtée sans justification.`),
         help: `Proposer cette amorce : ${frames[i % frames.length]} ${basic ? 'Autoriser un lexique illustré et un essai à deux.' : 'Accorder une minute de préparation avec cinq mots-clés.'}`,
@@ -217,7 +203,8 @@ export function guidedDetails(course: Course, plan: Plan): LessonDetails {
     }),
     criteria: [
       `Respecter le format, le destinataire et répondre à « ${plan.question} ».`,
-      'Appuyer la réponse sur des indices précis, sourcés et replacés dans leur contexte culturel.',
+      course.supports.length ? 'Appuyer la réponse sur des indices précis, sourcés et replacés dans leur contexte culturel.'
+        : 'Réemployer deux détails de la situation travaillée en les adaptant au destinataire.',
       coherence,
       `Réinvestir le lexique et les formes travaillées. ${plan.lessons.at(-1)?.skills.includes('EE') ? 'Soigner la lisibilité, la ponctuation et les accords.' : 'Rendre le message intelligible par le rythme et l’accentuation.'}`
     ]

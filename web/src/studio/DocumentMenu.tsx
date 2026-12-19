@@ -4,7 +4,7 @@ import { ChevronDown, Clipboard, FolderOpen, Layers3, Link2, Plus, Upload } from
 import { maxSupports } from './api'
 import { extensions, maxFileMB } from './importDocument'
 
-export type DocumentChoice = 'notes' | 'text' | 'link' | File[]
+export type DocumentChoice = 'notes' | 'text' | 'link' | 'references' | File[]
 
 export function DocumentMenu({ choose, explore, disabled, full, allowNotes = true }: {
   choose: (choice: DocumentChoice) => void
@@ -30,11 +30,12 @@ export function DocumentMenu({ choose, explore, disabled, full, allowNotes = tru
         <Menu.Content sideOffset={6} align={explore ? 'start' : 'end'} collisionPadding={10} className="studio-menu document-menu">
           {full ? <Menu.Label>{maxSupports} supports maximum</Menu.Label> : <>
             <Menu.Item onSelect={() => file?.click()} aria-label="Importer un fichier">
-              <Upload /><span>Importer un fichier<small>PDF, Word, TXT, Markdown · {maxFileMB} Mo</small></span>
+              <Upload /><span>Importer un fichier<small>PDF, image, Word, TXT, Markdown · {maxFileMB} Mo</small></span>
             </Menu.Item>
             {allowNotes && <Menu.Item onSelect={() => choose('notes')}><FolderOpen />Depuis mes notes</Menu.Item>}
             <Menu.Item onSelect={() => choose('text')}><Clipboard />Coller un texte</Menu.Item>
             <Menu.Item onSelect={() => choose('link')}><Link2 />Ajouter un lien</Menu.Item>
+            <Menu.Item onSelect={() => choose('references')} aria-label="Repères du manuel"><Layers3 /><span>Repères du manuel<small>Format, titre et page, sans extrait</small></span></Menu.Item>
           </>}
           {explore && <>
             <Menu.Separator />
