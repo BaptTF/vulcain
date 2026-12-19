@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Check, ExternalLink, FileText, Globe2, Headphones, Image, Link2, LoaderCircle, Plus, Search, Upload, Video } from 'lucide-react'
+import { Check, ExternalLink, FileText, Globe2, Headphones, Image, Link2, LoaderCircle, Plus, Search, Video } from 'lucide-react'
 import { curriculum, errorMessage, maxSupports, media, studio, type Profile, type Support } from './api'
 import { AddDocument } from './AddDocument'
 import { Modal, Picker } from './Controls'
+import { DocumentMenu, type DocumentChoice } from './DocumentMenu'
 
 const icons = { Texte: FileText, Image, Audio: Headphones, Vidéo: Video, Document: Link2 }
 const formats = media.map(k => [k, k] as [string, string])
@@ -35,9 +36,9 @@ function SourceCard({ source, selected, toggle }: { source: Support; selected: b
   )
 }
 
-export function Supports({ initial, profile, onSave, close, initialQuery = '', workspace, busy: saving, error }: {
+export function Supports({ initial, explore, profile, onSave, close, initialQuery = '', workspace, busy: saving, error }: {
   initial: Support[]; profile: Profile; onSave: (items: Support[]) => void; close: () => void; initialQuery?: string
-  workspace: string; busy: boolean; error: string
+  workspace: string; explore: boolean; busy: boolean; error: string
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [kind, setKind] = useState('')
@@ -46,9 +47,9 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '', w
   const [results, setResults] = useState<Support[]>([])
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<DocumentChoice>()
   const [selected, setSelected] = useState(initial)
-  const [tab, setTab] = useState<'search' | 'chosen'>(initial.length ? 'chosen' : 'search')
+  const [tab, setTab] = useState<'search' | 'chosen'>(explore || !initial.length ? 'search' : 'chosen')
   const guide = curriculum(profile)
   const isSelected = (s: Support) => selected.some(x => x.id === s.id)
   const toggle = (s: Support) => setSelected(prev => isSelected(s) ? prev.filter(x => x.id !== s.id) : [...prev, s])
@@ -77,9 +78,9 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '', w
     }
   }, [query, profile.grade, profile.year, kind, axis, web, tab, adding])
 
-  if (adding) return <AddDocument workspace={workspace} forSelection cancel={() => setAdding(false)} add={s => {
+  if (adding) return <AddDocument workspace={workspace} choice={adding} forSelection cancel={() => setAdding(undefined)} add={s => {
     toggle(s)
-    setAdding(false)
+    setAdding(undefined)
     setTab('chosen')
   }} />
   return (
@@ -90,7 +91,7 @@ export function Supports({ initial, profile, onSave, close, initialQuery = '', w
               <button aria-pressed={tab === 'search'} onClick={() => setTab('search')}>Explorer</button>
               <button aria-pressed={tab === 'chosen'} onClick={() => setTab('chosen')}>Ma sélection ({selected.length})</button>
             </div>
-            <button className="secondary" disabled={selected.length >= maxSupports || saving} onClick={() => setAdding(true)}><Upload />Ajouter un document</button>
+            <DocumentMenu choose={setAdding} allowNotes={workspace !== '__config__'} full={selected.length >= maxSupports} disabled={saving} />
           </div>
           {tab === 'search' ? <>
             <form className="search-row" onSubmit={e => { e.preventDefault(); setWeb(query.trim()); setAxis(''); setKind('') }}>

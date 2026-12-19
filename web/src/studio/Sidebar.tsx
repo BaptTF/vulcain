@@ -7,9 +7,10 @@ import WorkspaceSwitcher from '../components/WorkspaceSwitcher'
 import { AgentKeys } from '../Account'
 import { identity } from '../identity'
 import { Modal } from './Controls'
+import type { DocumentChoice } from './DocumentMenu'
 
 export type Page = 'atelier' | 'library' | 'program' | 'notes'
-export type Overlay = 'sources' | 'settings' | 'mcp' | 'help' | 'edit' | 'review' | 'replan' | { files: File[] } | null
+export type Overlay = 'sources' | 'explore' | 'settings' | 'mcp' | 'help' | 'edit' | 'review' | 'replan' | { document: DocumentChoice } | null
 const stages = { Discussion: MessageSquare, Plan: Layers3, Cours: FileText }
 
 export function Sidebar({ page, courseId, workspace, onOpenFolder, choose, profile, library, open, navigate, modal, toggle }: {

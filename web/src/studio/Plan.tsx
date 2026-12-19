@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, FilePenLine, ListChecks, Paperclip, Plus, RefreshCw, Trash2, Upload } from 'lucide-react'
-import { curriculum, gradeName, maxSupports, sessionCount, skillName, skills, type Course, type Plan, type Report } from './api'
+import { useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowRight, ArrowUp, BookCheck, Check, ChevronDown, Clock3, FilePenLine, ListChecks, Paperclip, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { curriculum, gradeName, sessionCount, skillName, skills, type Course, type Plan, type Report } from './api'
 import { Modal, OfficialLinks, Outcomes } from './Controls'
 import { SourceLink } from './Supports'
 
@@ -103,8 +103,8 @@ export function Review({ course, report, close, build }: { course: Course; repor
   )
 }
 
-export function PlanView({ course, report, edit, build, regenerate, supports, addDocument }: {
-  course: Course; report?: Report; edit: () => void; build: () => void; regenerate: () => void; supports: () => void; addDocument: () => void
+export function PlanView({ course, report, edit, build, regenerate, supports, documentMenu }: {
+  course: Course; report?: Report; edit: () => void; build: () => void; regenerate: () => void; supports: () => void; documentMenu: ReactNode
 }) {
   const plan = course.plan!
   const guide = curriculum(course.profile)
@@ -140,7 +140,7 @@ export function PlanView({ course, report, edit, build, regenerate, supports, ad
         <h3>{sessionCount(plan.lessons.length)}</h3>
         <div className="buttons">
           <button className="ghost" onClick={supports}><Paperclip />Supports ({course.supports.length})</button>
-          <button className="secondary" disabled={course.supports.length >= maxSupports} onClick={addDocument}><Upload />Ajouter un document</button>
+          {documentMenu}
         </div>
       </div>
       {plan.lessons.map((item, i) => {

@@ -1,6 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, Layers3, ListChecks, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
 import { gradeName, maxSupports, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
 import { counts, LanguagePick, Picker, withGrade } from './Controls'
 
@@ -15,18 +15,19 @@ interface Props {
   setPlanMode: (on: boolean) => void
   onSubmit: () => void
   openSupports: () => void
-  addDocument: (files: File[]) => void
+  documentMenu: ReactNode
+  onDrop: (files: File[]) => void
   supports: Support[]
   onRemove?: (id: string) => void
   stop?: () => void
   inputRef: RefObject<HTMLTextAreaElement>
 }
 
-export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, addDocument, supports, onRemove, stop, inputRef }: Props) {
+export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, documentMenu, onDrop, supports, onRemove, stop, inputRef }: Props) {
   const composing = useRef(false)
   const full = supports.length >= maxSupports
   const { getRootProps, isDragActive } = useDropzone({
-    noClick: true, noKeyboard: true, disabled: !!stop, onDrop: full ? openSupports : addDocument
+    noClick: true, noKeyboard: true, disabled: !!stop, onDrop
   })
   useEffect(() => {
     const input = inputRef.current
@@ -58,16 +59,8 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           ? planMode ? 'Décrivez la séquence à planifier…' : 'Décrivez votre idée de cours, un thème, une envie…'
           : planMode ? 'Quelles consignes intégrer au plan ?' : 'Précisez vos idées, posez une question…'}
         onChange={e => setValue(e.target.value)} />
-      <div className="document-controls">
-        <button type="button" className="attach" disabled={!!stop || full} onClick={() => addDocument([])}>
-          <Upload size={17} />Ajouter un document
-        </button>
-        <span>{full ? `${maxSupports} supports maximum` : 'PDF, Word, texte ou lien'}</span>
-        <button type="button" className="ghost" onClick={openSupports} disabled={!!stop}>
-          <Layers3 />{supports.length ? `Supports (${supports.length})` : <span><span>Explorer les </span>supports</span>}
-        </button>
-      </div>
       <div className="compose-controls">
+        {documentMenu}
         {setProfile && <div className="profile-controls">
           <Picker icon={GraduationCap} label="Niveau" value={profile.grade} options="grades" onChange={grade => setProfile(withGrade(profile, grade as Profile['grade']))}>
             {compactGrade[profile.grade]}
@@ -75,8 +68,8 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           <LanguagePick profile={profile} set={setProfile} />
           <Picker icon={Clock3} label="Nombre de séances" value={String(profile.count)} options={counts} onChange={n => setProfile({ ...profile, count: +n })} />
         </div>}
-        <button className="plan-mode" type="button" aria-pressed={planMode} onClick={() => setPlanMode(!planMode)} title="Préparer directement un plan modifiable, sans construire le cours">
-          <ListChecks size={18} />Mode plan<span aria-hidden="true" className="toggle" />
+        <button className="plan-mode" type="button" aria-label="Mode plan" aria-pressed={planMode} onClick={() => setPlanMode(!planMode)} title="Préparer directement un plan modifiable, sans construire le cours">
+          <ListChecks size={18} /><span><span>Mode </span>plan</span><span aria-hidden="true" className="toggle" />
         </button>
         {stop ? <button type="button" className="send" aria-label="Arrêter" onClick={stop}><Square size={17} fill="currentColor" /></button>
           : <button type="submit" className="send" aria-label="Envoyer" disabled={!value.trim()} title={planMode ? 'Proposer un plan' : 'Envoyer'}><ArrowUp size={23} strokeWidth={2.2} /></button>}

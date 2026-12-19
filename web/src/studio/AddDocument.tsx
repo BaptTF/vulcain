@@ -1,16 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { Check, ChevronDown, Clipboard, FileText, FolderOpen, Link2, LoaderCircle, Paperclip, Upload } from 'lucide-react'
+import { Check, ChevronDown, FileText, LoaderCircle, Paperclip } from 'lucide-react'
 import { getTree } from '../api'
 import { errorMessage, maxExcerptLength, media, type Support } from './api'
-import { canImport, extensions, importDocument, maxFileMB } from './importDocument'
+import { canImport, extensions, importDocument } from './importDocument'
 import { Modal } from './Controls'
+import type { DocumentChoice } from './DocumentMenu'
 
-const methods = [
-  ['file', 'Fichier', Upload], ['notes', 'Mes notes', FolderOpen],
-  ['text', 'Coller un texte', Clipboard], ['link', 'Ajouter un lien', Link2]
-] as const
-type Method = typeof methods[number][0]
+const headings = { file: 'Vérifier l’extrait', notes: 'Joindre une note', text: 'Coller un texte', link: 'Ajouter un lien' }
 type Draft = Partial<Pick<Support, 'title' | 'publisher' | 'url' | 'kind' | 'note' | 'excerpt'>> & { filename?: string }
 
 function NotesPicker({ workspace, value, choose, disabled }: {
@@ -38,7 +35,7 @@ function NotesPicker({ workspace, value, choose, disabled }: {
 
 interface Props {
   workspace: string
-  files?: File[]
+  choice: DocumentChoice
   forSelection?: boolean
   add: (support: Support) => void
   cancel: () => void
@@ -46,20 +43,19 @@ interface Props {
   error?: string
 }
 
-export function AddDocument({ workspace, files, forSelection, add, cancel, busy = false, error }: Props) {
-  const [method, setMethod] = useState<Method>('file')
-  const [input, setInput] = useState<File[] | string | undefined>(files?.length ? files : undefined)
+export function AddDocument({ workspace, choice, forSelection, add, cancel, busy = false, error }: Props) {
+  const method = Array.isArray(choice) ? 'file' : choice
+  const [input, setInput] = useState<File[] | string | undefined>(Array.isArray(choice) ? choice : undefined)
   const [problem, setProblem] = useState('')
-  const [drafts, setDrafts] = useState<Partial<Record<Method, Draft>>>({})
-  const draft = drafts[method] ?? {}
+  const [draft, setDraft] = useState<Draft>({})
   const { title = '', excerpt = '', filename, kind = method === 'link' ? 'Document' : 'Texte' } = draft
   const edit = (patch: Draft) => {
     setProblem('')
-    setDrafts({ ...drafts, [method]: { ...draft, ...patch } })
+    setDraft({ ...draft, ...patch })
   }
   const reading = !!input
-  const { getInputProps, getRootProps, isDragActive } = useDropzone({
-    noKeyboard: true, onDrop: setInput, disabled: reading || busy
+  const { getInputProps, getRootProps, isDragActive, open } = useDropzone({
+    noClick: true, noKeyboard: true, onDrop: setInput, disabled: method !== 'file' || reading || busy
   })
   useEffect(() => {
     if (!input) return
@@ -69,11 +65,11 @@ export function AddDocument({ workspace, files, forSelection, add, cancel, busy 
     importDocument(input, workspace, signal).then(doc => {
       if (signal.aborted) return
       const filename = typeof input === 'string' ? input : input[0].name
-      setDrafts(prev => ({ ...prev, [method]: { ...doc, filename } }))
+      setDraft({ ...doc, filename })
     }).catch(e => { if (!signal.aborted) setProblem(errorMessage(e)) })
       .finally(() => { if (!signal.aborted) setInput(undefined) })
     return () => controller.abort()
-  }, [input, method, workspace])
+  }, [input, workspace])
 
   const ready = method === 'text' || method === 'link' || !!filename
   const tooLong = excerpt.length > maxExcerptLength
@@ -97,45 +93,39 @@ export function AddDocument({ workspace, files, forSelection, add, cancel, busy 
   }
   const linkField = <label>Adresse du support<input type="url" placeholder="https://…" maxLength={2048} required={method === 'link'}
     value={draft.url ?? ''} onChange={e => edit({ url: e.target.value })} /></label>
-  return <Modal title="Ajouter un document" close={() => { if (!busy) cancel() }} wide>
+  return <Modal title={headings[method]} close={() => { if (!busy) cancel() }}>
     <form onSubmit={submit}>
       <div className="sheet-content add-source">
-        <div className="segments methods" role="group" aria-label="Origine du document">
-          {methods.map(([id, label, Icon]) => (id !== 'notes' || workspace !== '__config__') &&
-            <button type="button" key={id} aria-pressed={method === id} disabled={busy} onClick={() => {
-              setInput(undefined)
-              setProblem('')
-              setMethod(id)
-            }}><Icon />{label}</button>
-          )}
-        </div>
-        {method === 'file' && <div {...getRootProps({ className: `file-drop ${isDragActive ? 'active' : ''} ${filename ? 'loaded' : ''}` })}>
+        {method === 'file' && <div {...getRootProps({ className: `file-row ${isDragActive ? 'active' : ''}` })}>
           <input {...getInputProps({ multiple: false, accept: extensions.join(','), 'aria-label': 'Fichier à importer' })} />
-          {filename ? <span><FileText /><span title={filename}>{filename}</span></span> : <Upload />}
-          <button type="button" className="secondary" disabled={busy || reading}>{filename ? 'Changer de fichier' : 'Choisir un fichier'}</button>
-          {!filename && <span>ou glissez-le ici</span>}
-          {!filename && <small>PDF avec texte, Word (.docx), TXT ou Markdown (.md) · {maxFileMB} Mo max.</small>}
+          <FileText size={17} />
+          <span title={filename}>{isDragActive ? 'Déposez le fichier ici' : filename || (reading ? 'Lecture…' : 'Fichier non importé')}</span>
+          <button type="button" className="ghost" onClick={open} disabled={busy || reading}>Changer de fichier</button>
         </div>}
         {method === 'notes' && <NotesPicker workspace={workspace} value={filename} disabled={busy || reading} choose={setInput} />}
-        {reading && <p role="status"><LoaderCircle className="spin" size={16} /> Lecture du document…</p>}
-        {method === 'file' && !filename && <p className="subtle">Le fichier reste sur votre appareil. Vous pourrez relire et modifier le texte avant de le joindre.</p>}
+        {reading && <p role="status"><LoaderCircle className="spin" size={16} /> Extraction du texte…</p>}
         {ready && <>
           {method === 'link' && <>
             {linkField}
-            <p className="subtle">Vulcain ne lit pas le lien automatiquement. Ajoutez un extrait pour que l’assistant puisse travailler sur le texte.</p>
+            <p className="subtle">Vulcain ne lit pas la page. Collez un extrait pour travailler sur son texte.</p>
           </>}
           <div className="form-grid">
             <label>Titre<input name="title" value={title} maxLength={250} placeholder={suggestedTitle || 'Titre du document'} onChange={e => edit({ title: e.target.value })} /></label>
             <label>Source ou auteur<input name="publisher" maxLength={150} placeholder={source} value={draft.publisher ?? ''} onChange={e => edit({ publisher: e.target.value })} /></label>
           </div>
-          <p className="subtle">L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA. Vérifiez les droits de diffusion et retirez les données personnelles.</p>
-          <label>Extrait à joindre
-            <textarea value={excerpt} onChange={e => edit({ excerpt: e.target.value })} rows={6} aria-describedby="excerpt-size"
+          <div className="excerpt-field">
+            <div className="row-head">
+              <label htmlFor="excerpt">Extrait à joindre</label>
+              <span id="excerpt-size" className={tooLong ? 'form-error' : 'subtle'}>
+                {excerpt.length.toLocaleString('fr-FR')} / {maxExcerptLength.toLocaleString('fr-FR')}
+              </span>
+            </div>
+            <textarea id="excerpt" value={excerpt} onChange={e => edit({ excerpt: e.target.value })} rows={5}
+              aria-describedby="excerpt-size" aria-invalid={tooLong}
               placeholder={method === 'link' ? 'Facultatif' : 'Collez ou écrivez votre texte ici…'} />
-          </label>
-          <span id="excerpt-size" className={tooLong ? 'form-error' : 'subtle'}>
-            {tooLong && 'Raccourcissez l’extrait. '}{excerpt.length.toLocaleString('fr-FR')} / {maxExcerptLength.toLocaleString('fr-FR')} caractères
-          </span>
+            {tooLong && <p role="alert" className="form-error">Raccourcissez l’extrait avant de le joindre.</p>}
+          </div>
+          <p className="subtle">L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA. Vérifiez les droits et retirez les données personnelles.</p>
           <details>
             <summary>Précisions facultatives <ChevronDown size={16} /></summary>
             {method !== 'link' && linkField}
@@ -149,10 +139,10 @@ export function AddDocument({ workspace, files, forSelection, add, cancel, busy 
       <footer className="sheet-actions">
         {(problem || error) && <p className="form-error" role="alert">{problem || error}</p>}
         <button type="button" className="ghost" disabled={busy} onClick={cancel}>{forSelection ? 'Retour' : 'Annuler'}</button>
-        <button className="primary" disabled={disabled}>
+        {ready && <button className="primary" disabled={disabled}>
           {busy ? <LoaderCircle className="spin" /> : forSelection ? <Check /> : <Paperclip />}
           {forSelection ? 'Ajouter à la sélection' : 'Joindre le document'}
-        </button>
+        </button>}
       </footer>
     </form>
   </Modal>

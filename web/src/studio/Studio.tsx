@@ -8,13 +8,14 @@ import { toast, Toaster } from 'sonner'
 import { Composer, Inspiration } from './Composer'
 import { AddDocument } from './AddDocument'
 import { Modal, Settings, withGrade } from './Controls'
+import { DocumentMenu, type DocumentChoice } from './DocumentMenu'
 import { DocumentsView, Markdown } from './Documents'
 import { Library, ProgrammePage } from './Pages'
 import { PlanEditor, PlanView, Review } from './Plan'
 import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
 import { SourceLink, Supports } from './Supports'
 import {
-  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, ref, sessionCount, studio,
+  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, maxSupports, ref, sessionCount, studio,
   type Course, type Generation, type Profile, type Report, type Summary, type Support
 } from './api'
 import '@fontsource-variable/dm-sans'
@@ -247,8 +248,10 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     requestAnimationFrame(() => input.current?.focus())
   }
   const openSources = () => modal('sources')
-  const addDocument = (files: File[]) => modal({ files })
+  const addDocument = (document: DocumentChoice) => modal({ document })
   const supports = course?.supports ?? attachments
+  const full = supports.length >= maxSupports
+  const documentMenu = <DocumentMenu choose={addDocument} explore={() => modal(full ? 'sources' : 'explore')} full={full} disabled={!!busy} />
   const update = (patch: Partial<Pick<Course, 'title' | 'profile' | 'supports'>>) =>
     course && run('Enregistrement…', signal => studio('update_course', { ...ref(workspace, course), ...patch }, signal))
   const saveSupports = (list: Support[]) => {
@@ -275,7 +278,8 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   }} inputRef={input} planMode={planMode} setPlanMode={setPlanMode} profile={active}
   setProfile={course ? undefined : setProfile} onSubmit={() => void send(planMode, message.trim())}
   supports={supports} onRemove={course ? undefined : key => saveSupports(attachments.filter(s => s.id !== key))}
-  addDocument={addDocument} openSupports={openSources} stop={busy ? () => action.current?.abort() : undefined} />
+  documentMenu={documentMenu} onDrop={full ? openSources : addDocument} openSupports={openSources}
+  stop={busy ? () => action.current?.abort() : undefined} />
   const stepIndex = Object.keys(steps).indexOf(step)
   const notification = error || warning
   return (
@@ -355,15 +359,15 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
               </div>
             </>}
           </div>}
-          {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} addDocument={() => addDocument([])} />}
+          {course && step === 'plan' && course.plan && <PlanView course={course} report={report} edit={() => modal('edit')} build={() => modal('review')} regenerate={() => modal('replan')} supports={openSources} documentMenu={documentMenu} />}
           {course && step === 'course' && course.documents && <DocumentsView key={course.id} workspace={workspace} course={course}
             save={(kind, text, revision) => run('Enregistrement…', signal => studio('edit_document', { workspace, id: course.id, revision, kind, text }, signal))} />}
         </div>}
         {course && step === 'discussion' && <div className="thread-foot">{composer}</div>}
       </main>
-      {overlay && typeof overlay === 'object' && <AddDocument workspace={workspace} files={overlay.files} busy={!!busy} error={error}
+      {overlay && typeof overlay === 'object' && <AddDocument workspace={workspace} choice={overlay.document} busy={!!busy} error={error}
         cancel={close} add={support => saveSupports([...supports, support])} />}
-      {overlay === 'sources' && <Supports initial={supports} profile={active} close={close} workspace={workspace} busy={!!busy} error={error}
+      {(overlay === 'sources' || overlay === 'explore') && <Supports initial={supports} explore={overlay === 'explore'} profile={active} close={close} workspace={workspace} busy={!!busy} error={error}
         initialQuery={course && !course.supports.length ? course.title : ''} onSave={saveSupports} />}
       {overlay === 'settings' && <Settings initial={active} guided={guided} close={close} courseTitle={course?.title}
         onSave={values => {

@@ -148,7 +148,7 @@ export function DocumentsView({ workspace, course, save }: {
                 <button className="secondary" disabled={loading} aria-label="Options d’export Word" title="Télécharger les trois fiches Word"><ChevronDown /></button>
               </Menu.Trigger>
               <Menu.Portal>
-                <Menu.Content className="word-menu" align="end" sideOffset={6} collisionPadding={12}>
+                <Menu.Content className="studio-menu" align="end" sideOffset={6} collisionPadding={12}>
                   <Menu.Item onSelect={() => void exportFile('Word')}>
                     <FileText /><span>{docName[kind]}<small>Word modifiable · .docx</small></span>
                   </Menu.Item>
