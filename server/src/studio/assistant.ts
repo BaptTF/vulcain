@@ -225,8 +225,8 @@ async function generate<T>(
       const text = response.content.filter(c => c.type === 'text').map(c => c.text).join('').trim()
       if (!text) throw new InvalidCompletion('empty_response')
       if (extractUrls(text).some(url => !allowedUrls.has(url))) {
-        if (json) throw new InvalidCompletion('unexpected_url')
-        return sanitizeDiscussionUrls(text, allowedUrls)
+        // Invented links are dropped rather than failing the whole answer. JSON stays valid: the pattern stops at quotes.
+        return json ? text.replace(urlPattern, raw => allowedUrls.has(normalizeUrl(raw)) ? raw : '') : sanitizeDiscussionUrls(text, allowedUrls)
       }
       return text
     }
