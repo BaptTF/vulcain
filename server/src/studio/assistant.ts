@@ -283,9 +283,10 @@ async function generate<T>(
   }
 }
 
+/** One JSON answer, validated by `schema` then by `refine` (a correction to ask for, if any), with a single correction round. */
 async function structured<T>(
   complete: Completion, schema: z.ZodType<T>, instructions: string, limit: number,
-  onEvent?: StudioEvents, partial?: (value: unknown) => void
+  onEvent?: StudioEvents, partial?: (value: unknown) => void, refine?: (data: T) => string | undefined
 ): Promise<T> {
   const prompt = `${instructions}
 Réponds uniquement en JSON valide, en texte brut sans Markdown. Respecte les longueurs maximales en caractères.
@@ -318,10 +319,12 @@ Schéma de sortie : ${JSON.stringify(z.toJSONSchema(schema))}`
       }
     }
     const result = schema.safeParse(value)
-    if (result.success) return result.data
-    if (correction) throw result.error
-    const issues = result.error.issues.slice(0, 4).map(i => `${i.path.join('.')} : ${i.code}`)
-    correction = `\nCorrige ton format précédent (${issues.join(', ')}). Réécris tout le JSON, sans champ vide ni texte trop long.`
+    const problem = result.success ? refine?.(result.data) : undefined
+    if (result.success && !problem) return result.data
+    if (correction) throw result.success ? new InvalidCompletion('invalid_schema') : result.error
+    correction = result.success
+      ? `\nCorrige ton JSON précédent : ${problem} Réécris tout le JSON.`
+      : `\nCorrige ton format précédent (${result.error.issues.slice(0, 4).map(i => `${i.path.join('.')} : ${i.code}`).join(', ')}). Réécris tout le JSON, sans champ vide ni texte trop long.`
   }
 }
 
@@ -380,16 +383,23 @@ export function propose(course: Course, options: Options, lesson?: number) {
     sketched = key
     options.onEvent?.({ type: 'plan', sketch: next })
   }
+  const guide = curriculum(course.profile)
+  const known = new Set([...course.supports.map(s => s.id), ...groups?.map(g => g.id) ?? []])
+  const review = (items: Lesson[], angles: Plan['angles'] = []) => [
+    !lesson && items.length !== course.profile.count && `il faut exactement ${course.profile.count} séance(s).`,
+    angles.some(a => a.axis > guide.axes.length) && `axis doit être compris entre 1 et ${guide.axes.length}.`,
+    items.flatMap(supportIds).some(id => !known.has(id)) && 'utilise uniquement les identifiants de supports fournis, ou "".',
+    !course.supports.length && items.some(l => !l.input) && 'chaque séance sans support doit contenir input : un court texte original en anglais.'
+  ].filter(Boolean).join(' ') || undefined
   return generate(course, { ...options, groups }, async complete => {
-    const guide = curriculum(course.profile)
     const plan = lesson
-      ? replace(await structured(complete, lessonSchema, `Révise exclusivement la séance ${lesson} selon la dernière demande du professeur et le plan. Retourne uniquement l’objet de cette séance.\n${lessonInstructions}`, 1600, options.onEvent))
+      ? replace(await structured(complete, lessonSchema, `Révise exclusivement la séance ${lesson} selon la dernière demande du professeur et le plan. Retourne uniquement l’objet de cette séance.\n${lessonInstructions}`, 1600, options.onEvent, undefined, item => review([item])))
       : await structured(complete, planSchema, `Mode plan uniquement. Propose ou affine le plan en intégrant la discussion, particulièrement la dernière consigne. Exactement ${course.profile.count} séance(s). Conserve les parties non concernées d’un plan existant.
 Choisis une ou deux entrées de programme.axes (axis de 1 à ${guide.axes.length}), un objet d’étude précis par entrée, une même question. Prévoir une tâche finale actionnelle, les outils de langue et une progression jusqu’à l’évaluation.
 Les champs question, finalTask, vocabulary et les titres des séances sont destinés à la fiche élève : rédige-les uniquement en anglais, sans traduction.
 grammar, pronunciation, vocabulary : chacun une seule chaîne courte, jamais une liste JSON, 250 caractères conseillés. Ne produis pas les fiches.
 ${lessonInstructions}
-${groups ? 'Chaque identifiant page-N désigne un groupe indivisible. Exploite tous ses items dans une même séance, dans leur ordre. Parcours les groupes dans l’ordre du manuel, sans les répéter, sauf demande contraire. Tu peux réunir plusieurs groupes dans une séance. Indique dans activity comment les élèves passent d’un support au suivant.' : ''}`, 2000 + 750 * course.profile.count, options.onEvent, sketch)
+${groups ? 'Chaque identifiant page-N désigne un groupe indivisible. Exploite tous ses items dans une même séance, dans leur ordre. Parcours les groupes dans l’ordre du manuel, sans les répéter, sauf demande contraire. Tu peux réunir plusieurs groupes dans une séance. Indique dans activity comment les élèves passent d’un support au suivant.' : ''}`, 2000 + 750 * course.profile.count, options.onEvent, sketch, value => review(value.lessons, value.angles))
     if (plan.lessons.length !== course.profile.count) throw new InvalidCompletion('lesson_count')
     if (plan.angles.some(a => a.axis > guide.axes.length)) throw new InvalidCompletion('invalid_schema')
     if (groups) {
@@ -429,7 +439,11 @@ export function develop(course: Course, plan: Plan, options: Options) {
     const details = await structured(complete, detailSchema, `Développe les ${plan.lessons.length} séance(s) du plan validé dans le même ordre. Ne change ni le thème, ni la tâche, ni les supports. Ne recopie pas les titres ni les champs du plan.
 Une chaîne de texte concise par champ. En français : starter = réactivation rapide ; steps = repérage guidé dans les supports de la séance ou dans input, mise en commun, manipulation et répétition d’une tournure anglaise (60 mots) ; answer = corrigé avec exemple de réponse en anglais, sans inventer de contenu (50 mots) ; help = amorce et aide pour les élèves fragiles.
 En anglais adapté au niveau : instructions = deux à quatre consignes courtes en lien avec chaque support de la séance, puis une production qui réemploie la tournure ; challenge = prolongement ; takeaway = une courte trace individuelle permettant de vérifier l’objectif. N’exige aucune ressource supplémentaire.
-Pour la dernière séance, entraîner ou réaliser la tâche finale. criteria : quatre critères observables distincts en français pour cette tâche (réalisation, culture, cohérence, langue), sans barème.`, 1800 + 1000 * plan.lessons.length, options.onEvent, progress)
+Pour la dernière séance, entraîner ou réaliser la tâche finale. criteria : quatre critères observables distincts en français pour cette tâche (réalisation, culture, cohérence, langue), sans barème.`, 1800 + 1000 * plan.lessons.length, options.onEvent, progress, value => [
+      value.lessons.length !== plan.lessons.length && `il faut exactement ${plan.lessons.length} séance(s), dans l’ordre du plan.`,
+      value.lessons.some(l => /corrig|réponse attendue|answer key/i.test(`${l.instructions} ${l.challenge} ${l.takeaway}`)) &&
+        'instructions, challenge et takeaway sont imprimés pour les élèves : en anglais, sans corrigé ni réponse attendue (le corrigé va dans answer).'
+    ].filter(Boolean).join(' ') || undefined)
     if (details.lessons.length !== plan.lessons.length) throw new InvalidCompletion('lesson_count')
     return details
   }, () => guidedDetails(course, plan), !!course.documents)
