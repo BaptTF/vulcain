@@ -16,8 +16,8 @@ import { Agents, Help, Sidebar, type Overlay, type Page } from './Sidebar'
 import { SourceLink, Supports } from './Supports'
 import { resolveLinks, type Question } from './linkedDocument'
 import {
-  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, maxSupports, ref, sessionCount, studio,
-  docName, type Course, type DocKind, type Generation, type Profile, type Report, type Summary, type Support
+  curriculum, defaultProfile, detectProfile, errorMessage, gradeName, ideasFor, maxSupports, ref, sessionCount, studio, studioStream,
+  docName, type Course, type DocKind, type Generation, type PlanProposalDraft, type Profile, type Report, type StudioStreamEvent, type Summary, type Support
 } from './api'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/newsreader'
@@ -98,9 +98,12 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   const [warning, setWarning] = useState('')
   const [busy, setBusy] = useState('')
   const [pending, setPending] = useState('')
+  const [streaming, setStreaming] = useState('')
   const [chat, setChat] = useState(false)
   const [document, setDocument] = useState<DocKind>('teacher')
   const [preview, setPreview] = useState<Generation>()
+  const [previewTarget, setPreviewTarget] = useState(0)
+  const [inlineProposal, setInlineProposal] = useState<PlanProposalDraft>()
   const [instruction, setInstruction] = useState('')
   const [question, setQuestion] = useState<Choice>()
   const panel = useRef<HTMLDivElement>(null)
@@ -126,6 +129,9 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     if (location.pathname + location.hash !== url) history.pushState(null, '', url)
     setRoute(next)
     setPreview(undefined)
+    setPreviewTarget(0)
+    setInlineProposal(undefined)
+    setStreaming('')
     setChat(false)
     setDocument('teacher')
     setOverlay(null)
@@ -155,13 +161,32 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
   }
   const modal = (value: Overlay) => {
     if (busy) return
-    if (value === 'replan') setInstruction(message)
+    if (value === 'replan') {
+      setPreviewTarget(0)
+      const lastUser = [...(course?.messages ?? [])].reverse().find(m => m.role === 'user')?.text
+      setInstruction(message.trim() || (lastUser && lastUser !== course?.brief ? lastUser : ''))
+    }
     setRail(false)
     setError('')
     setOverlay(value)
   }
+  const openInlineProposal = (proposal: PlanProposalDraft) => {
+    if (!course || busy) return
+    setPreview({
+      ...course,
+      plan: proposal.plan,
+      profile: proposal.profile,
+      messages: proposal.instruction ? [...course.messages, { role: 'user', text: proposal.instruction }] : course.messages
+    })
+    setPreviewTarget(proposal.lesson ?? 0)
+    setInstruction(proposal.instruction ?? '')
+    setRail(false)
+    setError('')
+    setOverlay('replan')
+  }
   const close = () => {
     setPreview(undefined)
+    setPreviewTarget(0)
     setError('')
     setOverlay(null)
   }
@@ -211,7 +236,7 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     const lastTurn = turns[turns.length - 1]
     if (!lastTurn) viewport.scrollTop = 0
     else lastTurn.scrollIntoView({ block: 'start' })
-  }, [id, page, step, course?.messages.length, pending, chat])
+  }, [id, page, step, course?.messages.length, pending, streaming, inlineProposal, chat])
 
   useEffect(() => { if (step !== 'discussion' && scroll.current) scroll.current.scrollTop = 0 }, [id, page, step])
 
@@ -235,13 +260,14 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
     setError('')
     setWarning('')
     try {
-      const { engine, warning, ...result } = await task(controller.signal)
+      const { engine, warning, proposal, ...result } = await task(controller.signal)
       if (controller.signal.aborted) return false
       if (target === 'preview') {
         setPreview({ ...result, engine, warning })
         return true
       }
       setCurrent(result)
+      setInlineProposal(proposal)
       if (target) show(result.id, target)
       setWarning(warning ?? (engine === 'guided' ? 'Mode guidé · Proposition locale à adapter à votre classe.' : ''))
       setOverlay(null)
@@ -253,8 +279,15 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
       action.current = undefined
       setBusy('')
       setPending('')
+      setStreaming('')
       void refresh().catch(e => setError(errorMessage(e)))
     }
+  }
+  const streamEvent = (signal: AbortSignal) => (event: StudioStreamEvent) => {
+    if (signal.aborted) return
+    if (event.type === 'status') setBusy(event.label)
+    else if (event.type === 'delta') setStreaming(prev => prev + event.text)
+    else if (event.type === 'reset') setStreaming('')
   }
 
   const ask = (question: Question, signal: AbortSignal) => new Promise<number[]>((resolve, reject) => {
@@ -299,9 +332,10 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
       }
       setPending(message)
       const turn = { ...ref(workspace, draft), engine, additions: course && added.length ? added : undefined }
+      const onEvent = streamEvent(signal)
       const result = plan
-        ? await studio('plan_course', { ...turn, instruction: course ? message || undefined : undefined }, signal)
-        : await studio('discuss_course', { ...turn, message, document: step === 'course' ? document : undefined }, signal)
+        ? await studioStream('plan_course', { ...turn, instruction: course ? message || undefined : undefined }, onEvent, signal)
+        : await studioStream('discuss_course', { ...turn, message, document: step === 'course' ? document : undefined }, onEvent, signal)
       if (warnings.length) result.warning = [...warnings, result.warning].filter(Boolean).join(' ')
       return result
     }, plan ? 'plan' : undefined)
@@ -357,6 +391,19 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
         <div className="agent-label"><img src="/art/vulcain.svg" alt="" />Vulcain</div><Markdown text={m.text} />
       </div>)}
     {pending && <div className="user-turn">{pending}</div>}
+    {streaming && <div className="assistant-turn streaming-turn">
+      <div className="agent-label"><img src="/art/vulcain.svg" alt="" />Vulcain</div><Markdown text={streaming} />
+    </div>}
+    {inlineProposal && !busy && <section className="proposal-card" role="region" aria-label="Aperçu de modification du plan">
+      <div>
+        <b>{inlineProposal.lesson ? `Aperçu prêt · Séance ${inlineProposal.lesson}` : 'Aperçu du plan prêt'}</b>
+        <p className="subtle">{inlineProposal.lesson ? inlineProposal.plan.lessons[inlineProposal.lesson - 1]?.title : inlineProposal.plan.question}</p>
+      </div>
+      <div className="buttons">
+        <button className="ghost" onClick={() => setInlineProposal(undefined)}>Ignorer</button>
+        <button className="primary" onClick={() => openInlineProposal(inlineProposal)}><ListChecks />Voir et appliquer</button>
+      </div>
+    </section>}
   </>
   const notification = error || warning
   return (
@@ -465,17 +512,17 @@ function Workshop({ workspace, choose, dark, toggleTheme, focusSession }: {
       }} />}
       {overlay === 'review' && course && <Review course={course} report={report} close={close} build={() => {
         close()
-        void run('Construction des trois fiches…', signal => studio('build_course', { ...ref(workspace, course), confirmed: true, engine }, signal), 'course')
+        void run('Construction des trois fiches…', signal => studioStream('build_course', { ...ref(workspace, course), confirmed: true, engine }, streamEvent(signal), signal), 'course')
       }} />}
-      {overlay === 'replan' && course && <PlanProposal course={course} preview={preview} instruction={instruction} setInstruction={setInstruction}
+      {overlay === 'replan' && course && <PlanProposal course={course} preview={preview} initialTarget={previewTarget} instruction={instruction} setInstruction={setInstruction}
         busy={busy} stop={() => action.current?.abort()} error={error} close={close}
         request={lesson => void run('Préparation de l’aperçu…', async signal => {
           const { added, message, warnings } = await resolve(instruction.trim(), signal)
           signal.throwIfAborted()
           setBusy('Préparation de l’aperçu…')
-          const result = await studio('preview_plan', {
+          const result = await studioStream('preview_plan', {
             ...ref(workspace, course), lesson, instruction: message || undefined, engine, additions: added.length ? added : undefined
-          }, signal)
+          }, streamEvent(signal), signal)
           if (warnings.length) result.warning = [...warnings, result.warning].filter(Boolean).join(' ')
           return result
         }, 'preview')}

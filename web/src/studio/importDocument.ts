@@ -25,7 +25,7 @@ function recognition(signal: AbortSignal, progress: Progress) {
     if (!worker) {
       const { createWorker } = await import('tesseract.js')
       const base = `${location.origin}/assets/ocr`
-      worker = await createWorker('eng', 1, {
+      worker = await createWorker('eng+fra', 1, {
         workerPath: `${base}/worker.min.js`, workerBlobURL: false, corePath: base, langPath: base,
         errorHandler: () => close()
       })

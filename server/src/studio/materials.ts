@@ -18,11 +18,15 @@ export function materials(lesson: Lesson, supports: Support[]) {
   return supportIds(lesson).flatMap(id => supports.filter(s => s.id === id))
 }
 
+const normLocator = (value?: string) =>
+  value?.trim().toLowerCase().replace(/^(?:pages?|p\.)\s*/i, 'p. ').replace(/\s+/g, ' ')
+
 export function pageGroups(supports: Support[]) {
   const groups: Support[][] = []
   for (const item of supports) {
     const last = groups.at(-1)
-    if (last && item.locator && last[0].locator === item.locator && last[0].publisher === item.publisher && last[0].sourceUrl === item.sourceUrl) last.push(item)
+    const locator = normLocator(item.locator)
+    if (last && locator && normLocator(last[0].locator) === locator && last[0].publisher === item.publisher && last[0].sourceUrl === item.sourceUrl) last.push(item)
     else groups.push([item])
   }
   return groups

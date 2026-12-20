@@ -80,6 +80,7 @@ try {
     await chooseFile(file)
     await excerpt.waitFor({ timeout: 30000 })
     assert.match(await excerpt.inputValue(), /story begins in London/i)
+    assert.equal(await field('Imprimer l’extrait sur la fiche élève', dialog).isChecked(), false)
     await btn('Annuler', dialog).click()
   }
   await addDocument()
@@ -421,7 +422,36 @@ try {
   assert.match(after[1], /interroger|relance/i)
   assert.deepEqual(before.filter((_, i) => i !== 1), after.filter((_, i) => i !== 1))
   assert.equal(await page.locator('.question-card').innerText(), originalPlan)
+  const currentForProposal = await draftFromLink()
+  const proposedPlan = structuredClone(currentForProposal.plan)
+  proposedPlan.lessons[1].title = 'Streamed lesson proposal'
+  await page.route('**/api/studio/discuss_course', route => route.fulfill({
+    status: 200,
+    contentType: 'text/event-stream; charset=utf-8',
+    body: [
+      `data: ${JSON.stringify({ type: 'status', label: 'Préparation de l’aperçu du plan…' })}\n\n`,
+      `data: ${JSON.stringify({ type: 'delta', text: 'Voici un aperçu prêt pour la séance 2.' })}\n\n`,
+      `data: ${JSON.stringify({
+        type: 'result',
+        data: {
+          ...currentForProposal,
+          engine: 'model',
+          messages: [...currentForProposal.messages, { role: 'user', text: 'Remplace la séance 2.' }, { role: 'assistant', text: 'Voici un aperçu prêt pour la séance 2.' }],
+          proposal: { plan: proposedPlan, profile: currentForProposal.profile, lesson: 2, instruction: 'Remplace la séance 2.' }
+        }
+      })}\n\n`
+    ].join('')
+  }), { times: 1 })
   await btn('Discuter avec Vulcain').click()
+  await field('Votre message', panel).fill('Remplace la séance 2.')
+  await btn('Envoyer', panel).click()
+  await panel.getByText('Aperçu prêt · Séance 2').waitFor()
+  await btn('Voir et appliquer', panel).click()
+  await dialog.getByText(/seule la séance 2 changera/i).waitFor()
+  await dialog.getByText(/Streamed lesson proposal/).waitFor()
+  await btn('Annuler', dialog).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await btn('Ignorer', panel).click()
   await btn('Fermer la discussion').click()
   await btn('Modifier le plan').click()
   await field('Problématique', dialog).fill('This draft is being edited.')
@@ -464,9 +494,10 @@ try {
   assert.doesNotMatch(worksheet, /Corrigé/)
   assert.equal((await download(btn('Exporter en PDF'), / - Fiche élève\.pdf$/)).toString('ascii', 0, 4), '%PDF')
   await btn('Modifier la fiche').click()
-  await field('Contenu Markdown', dialog).fill('# My own worksheet\n\nAn edited task.')
+  await field('Contenu Markdown', dialog).fill('# My own worksheet\n\n> Quoted classroom text with `inline_code`.\n\n1. First step\n2. Second step\n\nAn edited task.')
   await btn('Enregistrer', dialog).click()
   await page.getByText('An edited task.').waitFor()
+  assert.equal((await download(btn('Exporter en PDF'), / - Fiche élève\.pdf$/)).toString('ascii', 0, 4), '%PDF')
   const edited = wordXml(await download(wordButton(), / - Fiche élève\.docx$/))
   assert.match(edited, /An edited task\./)
   assert.doesNotMatch(edited, /Corrigé|Can a statue tell two stories/)

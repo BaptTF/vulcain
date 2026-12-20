@@ -102,7 +102,19 @@ export type PublicPage = {
   markers?: PageMarker[]
   warning?: string
 }
-export type Generation = Course & { warning?: string; engine?: 'guided' | 'model' }
+export type PlanProposalDraft = {
+  plan: Plan
+  profile: Profile
+  lesson?: number
+  instruction?: string
+}
+export type StudioStreamEvent =
+  | { type: 'status'; label: string }
+  | { type: 'delta'; text: string }
+  | { type: 'reset' }
+  | { type: 'result'; data: unknown }
+  | { type: 'error'; status: number; error: string }
+export type Generation = Course & { warning?: string; engine?: 'guided' | 'model'; proposal?: PlanProposalDraft }
 const workspace = text(250)
 const locate = { workspace, id: z.uuid() }
 const modify = { ...locate, revision: z.int().positive().describe('Révision courante retournée par get_course.') }

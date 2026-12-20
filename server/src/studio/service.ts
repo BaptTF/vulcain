@@ -1,5 +1,5 @@
 import { annotate, elapsed, isSlow, log, reference, scoped, type Fields } from '../logging.js'
-import { develop, discuss, indexDocument, propose } from './assistant.js'
+import { develop, discuss, indexDocument, propose, type DiscussionTools, type StudioEvents } from './assistant.js'
 import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema, supports as corpusSchema } from './contract.js'
 import { curriculum, isCollege, preparedAxes, programmeKey } from './curriculum.js'
 import { documents } from './documents.js'
@@ -82,7 +82,7 @@ function revise(course: Course, instruction?: string, profile?: Partial<Profile>
   course.profile = next
 }
 
-async function preparePlan(db: CourseStore, args: Input<'preview_plan'>, preview: boolean, signal?: AbortSignal) {
+async function preparePlan(db: CourseStore, args: Input<'preview_plan'>, preview: boolean, signal?: AbortSignal, onEvent?: StudioEvents) {
   const course = await db.get(args)
   includeSources(course, args.additions)
   if (args.lesson && !course.plan?.lessons[args.lesson - 1]) throw new StudioError(400, 'Séance introuvable dans ce plan.')
@@ -90,7 +90,7 @@ async function preparePlan(db: CourseStore, args: Input<'preview_plan'>, preview
   if (args.lesson && course.plan?.lessons.length !== course.profile.count) throw new StudioError(409, 'Ajustez d’abord le nombre de séances du plan.')
   const request = args.instruction || (preview && [...course.messages].reverse().find(m => m.role === 'user')?.text)
   revise(course, args.instruction, !args.lesson && request ? detectProfile(request, course.profile.grade) : undefined)
-  const { value, ...info } = await propose(course, { engine: args.engine, signal }, args.lesson)
+  const { value, ...info } = await propose(course, { engine: args.engine, signal, onEvent }, args.lesson)
   signal?.throwIfAborted()
   const plan = planSchema.parse(value)
   if (!preview) return { ...await savePlan(db, args.workspace, course, plan), ...info }
@@ -167,7 +167,9 @@ async function observe<A extends Action>(action: A, raw: unknown, run: Handlers[
   }
 }
 
-export function studioService(db: CourseStore, options: ReadOptions = {}) {
+export type ServiceOptions = ReadOptions & { onEvent?: StudioEvents }
+
+export function studioService(db: CourseStore, options: ServiceOptions = {}) {
   const handlers: Handlers = {
     list_workspaces: () => ({ workspaces: db.workspaces() }),
     get_curriculum: ({ profile, workspace }) => programme(db, completeProfile(profile), workspace),
@@ -223,13 +225,54 @@ export function studioService(db: CourseStore, options: ReadOptions = {}) {
       if (!course.plan && args.message !== course.brief) {
         course.profile = reviseProfile(course.profile, detectProfile(args.message, course.profile.grade))
       }
-      const { value, ...info } = await discuss(course, args.message, { engine: args.engine, signal }, args.document)
+      const tools: DiscussionTools = {
+        async search({ query, web, kind }) {
+          const { results, warning } = await searchSupports({
+            query, web, kind, grade: course.profile.grade, year: course.profile.year
+          }, signal)
+          return {
+            warning,
+            results: results.slice(0, 6).map(({ id, title, publisher, kind, level, url, note, date, reviewed }) => ({
+              id, title, publisher, kind, level, url, note, date, reviewed
+            }))
+          }
+        },
+        async read({ url, pageOnly }) {
+          const page = await readPage(url, signal, { ...options, pageOnly })
+          return {
+            format: page.format, title: page.title, url: page.url, warning: page.warning,
+            text: page.text.slice(0, 4500),
+            choices: page.choices?.slice(0, 12),
+            markers: page.markers?.slice(0, 20).map(({ kind, title, locator, url }) => ({ kind, title, locator, url }))
+          }
+        },
+        async propose({ instruction, lesson }) {
+          const draft = structuredClone(course)
+          if (lesson && !draft.plan?.lessons[lesson - 1]) throw new StudioError(400, 'Séance introuvable dans ce plan.')
+          if (lesson && draft.needsAlignment) throw new StudioError(409, 'Vérifiez d’abord le plan pour le nouveau programme.')
+          if (lesson && draft.plan?.lessons.length !== draft.profile.count) throw new StudioError(409, 'Ajustez d’abord le nombre de séances du plan.')
+          revise(draft, instruction, !lesson ? detectProfile(instruction, draft.profile.grade) : undefined)
+          const { value } = await propose(draft, { engine: args.engine ?? 'model', signal }, lesson)
+          signal?.throwIfAborted()
+          const plan = planSchema.parse(value)
+          validateAxes(draft.profile, plan.angles.map(a => a.axis))
+          ensureSupports(draft, plan)
+          const summary = lesson
+            ? `Aperçu prêt pour la séance ${lesson} (${plan.lessons[lesson - 1].title}).`
+            : `Aperçu du plan prêt (${plan.lessons.length} séances, problématique : ${plan.question}).`
+          return { summary, proposal: { plan, profile: draft.profile, lesson, instruction } }
+        }
+      }
+      const { value, ...info } = await discuss(course, args.message, {
+        engine: args.engine, signal, onEvent: options.onEvent, tools
+      }, args.document)
       signal?.throwIfAborted()
-      course.messages.push({ role: 'user', text: args.message }, { role: 'assistant', text: value })
-      return { ...await db.save(args.workspace, course, { messages: course.messages }), ...info }
+      course.messages.push({ role: 'user', text: args.message }, { role: 'assistant', text: value.text })
+      const saved = await db.save(args.workspace, course, { messages: course.messages })
+      return { ...saved, ...info, ...(value.proposal ? { proposal: value.proposal } : {}) }
     },
-    plan_course: (args, signal) => preparePlan(db, args, false, signal),
-    preview_plan: (args, signal) => preparePlan(db, args, true, signal),
+    plan_course: (args, signal) => preparePlan(db, args, false, signal, options.onEvent),
+    preview_plan: (args, signal) => preparePlan(db, args, true, signal, options.onEvent),
     async save_plan(args) {
       const course = await db.get(args)
       includeSources(course, args.additions)
@@ -241,7 +284,7 @@ export function studioService(db: CourseStore, options: ReadOptions = {}) {
       if (!course.plan) throw new StudioError(409, 'Un plan est nécessaire avant de construire le cours.')
       if (course.needsAlignment) throw new StudioError(409, 'Le programme a changé. Vérifiez et enregistrez le plan ou demandez un nouveau plan.')
       if (course.plan.lessons.length !== course.profile.count) throw new StudioError(409, 'Adaptez le nombre de séances du plan avant de le valider.')
-      const { value, ...info } = await develop(course, course.plan, { engine: args.engine, signal })
+      const { value, ...info } = await develop(course, course.plan, { engine: args.engine, signal, onEvent: options.onEvent })
       signal?.throwIfAborted()
       const pack = documents(course, course.plan, value)
       return { ...await db.save(args.workspace, course, { documents: pack, outdated: false }), ...info }

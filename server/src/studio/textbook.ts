@@ -127,7 +127,8 @@ export async function readTextbook(url: URL, html: string, title: string, downlo
       const choices = units.slice(0, 60).map(c => ({ title: c.title, url: publisher + c.pages[0].path }))
       return { format: 'book', title: book.title || title, text: '', choices }
     }
-    const pages = unit.pages[0].path === url.pathname ? unit.pages.slice(0, 12) : unit.pages.filter(p => p.path === url.pathname)
+    const maxUnitPages = 16
+    const pages = unit.pages[0].path === url.pathname ? unit.pages.slice(0, maxUnitPages) : unit.pages.filter(p => p.path === url.pathname)
     const parts = []
     for (let i = 0; i < pages.length; i += 2) {
       const batch = await Promise.all(pages.slice(i, i + 2).map(async p => {
@@ -144,7 +145,7 @@ export async function readTextbook(url: URL, html: string, title: string, downlo
     return {
       format: 'chapter', title: pages.length > 1 ? unit.title : title, text: parts.map(p => p.text).join('\n\n').slice(0, 50000),
       markers: parts.flatMap(p => p.markers).slice(0, 48),
-      warning: parts.length < pages.length || unit.pages.length > 12 ? 'Lecture partielle de l’unité. Vérifiez les repères disponibles.' : undefined
+      warning: parts.length < pages.length || unit.pages.length > maxUnitPages ? 'Lecture partielle de l’unité. Vérifiez les repères disponibles.' : undefined
     }
   } catch {
     signal.throwIfAborted()

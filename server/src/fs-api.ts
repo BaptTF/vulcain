@@ -23,6 +23,33 @@ const BINARY_EXT = new Set([
 ])
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.venv', 'target'])
+const MAX_ACCOUNT_FILE_BYTES = 25 * 1024 * 1024
+
+function accountQuotaBytes() {
+  const configured = Number(process.env.VULCAIN_ACCOUNT_QUOTA_BYTES)
+  return Number.isFinite(configured) && configured > 0 ? configured : 250 * 1024 * 1024
+}
+
+async function dirSize(dir: string, limit: number, depth = 0): Promise<number> {
+  if (depth > 16) return 0
+  let entries: fs.Dirent[]
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let total = 0
+  for (const e of entries) {
+    const child = path.join(dir, e.name)
+    if (e.isDirectory()) total += await dirSize(child, limit - total, depth + 1)
+    else if (e.isFile()) {
+      const st = await fsp.stat(child).catch(() => null)
+      if (st) total += st.size
+    }
+    if (total > limit) return total
+  }
+  return total
+}
 
 function httpError(statusCode: number, message: string): Error {
   const err = new Error(message) as Error & { statusCode: number }
@@ -42,7 +69,13 @@ function workspace(req: FastifyRequest, name: string | undefined) {
 }
 
 function filePath(ws: ReturnType<typeof workspace>, rel: string) {
-  const abs = resolveInWorkspace(ws, rel)
+  let abs: string
+  try {
+    abs = resolveInWorkspace(ws, rel)
+  } catch (e) {
+    annotate({ reason: 'invalid_input' })
+    throw httpError(400, e instanceof Error ? e.message : 'Chemin invalide.')
+  }
   const ext = path.extname(abs).slice(1).toLowerCase()
   annotate({ file_ref: reference(abs), format: ext === 'md' ? 'markdown' : dimension('format', ext) })
   return abs
@@ -172,13 +205,12 @@ export function registerFsApi(app: FastifyInstance): void {
     if (!st.isFile()) throw httpError(404, 'not a file')
     const ext = path.extname(abs).slice(1).toLowerCase()
     if (BINARY_EXT.has(ext)) {
-      const data = await fsp.readFile(abs)
       reply.header('content-type', mimeOf(ext))
       reply.header('content-length', st.size)
       reply.header('cache-control', 'private, no-store')
       reply.header('content-security-policy', "default-src 'none'; sandbox")
       reply.header('content-disposition', contentDisposition('inline', path.basename(abs)))
-      return reply.send(data)
+      return reply.send(fs.createReadStream(abs))
     }
     return { content: await fsp.readFile(abs, 'utf8') }
   })
@@ -193,7 +225,7 @@ export function registerFsApi(app: FastifyInstance): void {
     reply.header('content-type', mimeOf(ext))
     reply.header('content-length', st.size)
     reply.header('content-disposition', contentDisposition('attachment', name))
-    return reply.send(await fsp.readFile(abs))
+    return reply.send(fs.createReadStream(abs))
   })
 
   app.get('/api/fs/browse', async (req) => {
@@ -296,9 +328,22 @@ export function registerFsApi(app: FastifyInstance): void {
     const abs = filePath(ws, body.path ?? '')
     const st = await fsp.stat(abs).catch(() => null)
     if (st?.isDirectory()) throw nameConflict('directory')
-    await fsp.mkdir(path.dirname(abs), { recursive: true })
     const content = body.contentBase64 === undefined ? body.content ?? '' : Buffer.from(body.contentBase64, 'base64')
-    annotate({ bytes: Buffer.byteLength(content) })
+    const bytes = Buffer.byteLength(content)
+    annotate({ bytes })
+    if (req.account) {
+      if (bytes > MAX_ACCOUNT_FILE_BYTES) throw httpError(413, 'Ce fichier dépasse la limite de 25 Mo.')
+      const delta = bytes - (st?.size ?? 0)
+      if (delta > 0) {
+        const quota = accountQuotaBytes()
+        let used = 0
+        for (const space of req.account.workspaces) {
+          used += await dirSize(path.resolve(space.path), quota - used)
+          if (used + delta > quota) throw httpError(413, 'Quota de stockage personnel atteint. Supprimez d’anciens fichiers avant de réessayer.')
+        }
+      }
+    }
+    await fsp.mkdir(path.dirname(abs), { recursive: true })
     try {
       await fsp.writeFile(abs, content, { flag: body.create ? 'wx' : 'w' })
     } catch (error) {
@@ -342,7 +387,9 @@ export function registerFsApi(app: FastifyInstance): void {
   app.delete('/api/fs/delete', async (req) => {
     const body = req.body as { ws?: string; path?: string }
     const ws = workspace(req, body.ws)
-    await fsp.rm(filePath(ws, body.path ?? ''), { recursive: true })
+    const abs = filePath(ws, body.path ?? '')
+    if (abs === path.resolve(ws.root)) throw httpError(400, 'Impossible de supprimer la racine de l’espace.')
+    await fsp.rm(abs, { recursive: true })
     return { ok: true }
   })
 }

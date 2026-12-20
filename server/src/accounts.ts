@@ -83,10 +83,12 @@ export class Accounts {
     if (this.db instanceof DatabaseSync) {
       this.db.prepare('DELETE FROM logins WHERE until <= ?').run(now)
       this.db.prepare('DELETE FROM sessions WHERE until <= ?').run(now)
+      this.db.prepare('DELETE FROM agent_keys WHERE until <= ?').run(now)
       this.db.prepare('INSERT INTO logins VALUES (?, ?, ?, ?)').run(row.digest, row.realm, row.until, row.data)
     } else {
       await this.db.delete(logins).where(lte(logins.until, now))
       await this.db.delete(sessions).where(lte(sessions.until, now))
+      await this.db.delete(agentKeys).where(lte(agentKeys.until, now))
       await this.db.insert(logins).values(row)
     }
     return id

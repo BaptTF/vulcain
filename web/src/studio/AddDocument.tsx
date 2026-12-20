@@ -67,7 +67,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   const [linked, setLinked] = useState<LinkedDocument>()
   const [saved, setSaved] = useState('')
   const [linkOnly, setLinkOnly] = useState(false)
-  const [print, setPrint] = useState(false)
+  const [print, setPrint] = useState(method !== 'link')
   const [rows, setRows] = useState<Row[] | undefined>(method === 'references' ? [blank] : undefined)
   const [loading, setLoading] = useState(false)
   const action = useRef<AbortController>()
@@ -98,9 +98,11 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
     const filename = typeof input === 'string' ? input : input[0]?.name
     importDocument(input, workspace, signal, text => { if (!signal.aborted) setStatus(text) }).then(doc => {
       if (signal.aborted) return
+      setPrint(!(doc.scanned || /\.pdf$/i.test(filename ?? '')))
       setDraft({ ...doc, filename })
     }).catch(e => {
       if (signal.aborted) return
+      setPrint(true)
       setDraft({ filename })
       setProblem(errorMessage(e))
     })
@@ -109,7 +111,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   }, [input, workspace])
 
   const ready = !input && (method !== 'notes' || !!filename)
-  const contextOnly = !!linked && !print
+  const contextOnly = !!excerpt && !print
   const tooLong = !contextOnly && excerpt.length > maxExcerptLength
   const address = draft.url?.trim() ?? ''
   const url = address ? URL.parse(address) : null
@@ -270,7 +272,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
               placeholder={method === 'link' ? 'Facultatif' : 'Collez ou écrivez votre texte ici…'} />
             {tooLong && <p role="alert" className="form-error">Utilisez les repères du manuel ou raccourcissez l’extrait pour le joindre.</p>}
           </div>
-          {linked && !!excerpt && <label className="check-line"><input type="checkbox" checked={print} onChange={e => setPrint(e.target.checked)} />Imprimer l’extrait sur la fiche élève</label>}
+          {!!excerpt && <label className="check-line"><input type="checkbox" checked={print} onChange={e => setPrint(e.target.checked)} />Imprimer l’extrait sur la fiche élève</label>}
           <p className="subtle">{contextOnly ? 'Pour la préparation uniquement. En mode IA, jusqu’à 10 000 caractères seront transmis à l’assistant.' : 'L’extrait figurera sur la fiche élève et sera transmis à l’assistant en mode IA.'} Vérifiez les droits et retirez les données personnelles.</p>
           <details>
             <summary>Précisions facultatives <ChevronDown size={16} /></summary>

@@ -179,11 +179,11 @@ export function PlanView({ course, report, edit, build, regenerate, supports, do
   )
 }
 
-export function PlanProposal({ course, preview, instruction, setInstruction, close, request, accept, busy, stop, error }: {
-  course: Course; preview?: Generation; instruction: string; setInstruction: (s: string) => void; close: () => void
+export function PlanProposal({ course, preview, initialTarget = 0, instruction, setInstruction, close, request, accept, busy, stop, error }: {
+  course: Course; preview?: Generation; initialTarget?: number; instruction: string; setInstruction: (s: string) => void; close: () => void
   request: (target?: number) => void; accept: () => void; busy: string; stop: () => void; error: string
 }) {
-  const [target, setTarget] = useState(0)
+  const [target, setTarget] = useState(initialTarget)
   const plan = preview?.plan
   const guide = curriculum(preview?.profile ?? course.profile)
   return <Modal title={plan ? 'Proposition à vérifier' : 'Proposer une modification'} wide={!!plan} close={busy ? stop : close}>
@@ -211,7 +211,10 @@ export function PlanProposal({ course, preview, instruction, setInstruction, clo
           <option value="0">Plan entier</option>
           {!course.needsAlignment && course.plan?.lessons.map((l, i) => <option key={i} value={i + 1}>Séance {i + 1} · {l.title}</option>)}
         </select></label>
-        <label>Consigne facultative<textarea rows={3} maxLength={6000} disabled={!!busy} value={instruction} onChange={e => setInstruction(e.target.value)} /></label>
+        <div className="excerpt-field">
+          <label htmlFor="proposal-instruction">Consigne facultative</label>
+          <textarea id="proposal-instruction" rows={3} maxLength={6000} disabled={!!busy} value={instruction} onChange={e => setInstruction(e.target.value)} />
+        </div>
         {!!webLinks(instruction).length && <p>Vulcain lira les liens publics pour l’aperçu. Les supports seront joints seulement si vous acceptez.</p>}
       </>}
       {busy && <p role="status">{busy}</p>}

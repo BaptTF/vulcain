@@ -209,7 +209,14 @@ try {
   assert.ok(JSON.stringify(await a.request(history)).includes('A lesson on London'))
   assert.ok(!JSON.stringify(await b.request(history)).includes('A lesson on London'))
   assert.equal((await a.request(file)).content, note.content)
-  console.log('PASS same workspace, file, course, thread and WebSocket separation')
+  await a.request('/api/fs/delete', { ws: workspace, path: '' }, 'DELETE', 400)
+  process.env.VULCAIN_ACCOUNT_QUOTA_BYTES = '1024'
+  try {
+    await a.request('/api/fs/file', { ws: workspace, path: 'too-big.md', content: 'x'.repeat(2048) }, 'PUT', 413)
+  } finally {
+    delete process.env.VULCAIN_ACCOUNT_QUOTA_BYTES
+  }
+  console.log('PASS same workspace, file, course, thread, quota, root-delete guard and WebSocket separation')
 
   const key = await a.request('/api/agent-keys', { name: 'Preparation' })
   assert.deepEqual((await b.request('/api/agent-keys')).keys, [])

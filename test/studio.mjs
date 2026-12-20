@@ -474,11 +474,25 @@ try {
   const requests = []
   provider.post('/v1/chat/completions', (req, reply) => {
     requests.push(req.body)
+    const next = replies.shift()
     const chunk = (delta, reason = null) => `data: ${JSON.stringify({
       id: 'studio', object: 'chat.completion.chunk', created: 1711551234, model: req.body.model,
       choices: [{ index: 0, delta, finish_reason: reason }]
     })}\n\n`
-    return reply.type('text/event-stream').send(chunk({ role: 'assistant', content: replies.shift() }) + chunk({}, 'stop') + 'data: [DONE]\n\n')
+    if (next && typeof next === 'object' && Array.isArray(next.toolCalls)) {
+      const calls = next.toolCalls.map((call, index) => ({
+        index, id: call.id ?? `call_${index}`, type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.arguments) }
+      }))
+      return reply.type('text/event-stream').send(
+        chunk({ role: 'assistant', tool_calls: calls }) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n'
+      )
+    }
+    const text = String(next ?? '')
+    const mid = Math.max(1, Math.floor(text.length / 2))
+    const parts = text.length > 1 ? [text.slice(0, mid), text.slice(mid)] : [text]
+    const body = parts.map((part, i) => chunk(i === 0 ? { role: 'assistant', content: part } : { content: part })).join('')
+    return reply.type('text/event-stream').send(body + chunk({}, 'stop') + 'data: [DONE]\n\n')
   })
   provider.get('/search', ({ query }) => ({
     results: [
@@ -487,10 +501,10 @@ try {
     ]
   }))
   const address = await provider.listen({ host: '127.0.0.1', port: 0 })
-  const setup = model => fs.writeFileSync(path.join(home, 'config/config.json'), JSON.stringify({
+  const setup = (model, extra = {}) => fs.writeFileSync(path.join(home, 'config/config.json'), JSON.stringify({
     workspaces,
     tools: { webSearch: { provider: 'searxng', baseUrl: address } },
-    llm: { provider: { name: 'studio-fixture', api: 'openai-completions', apiKey: '-', baseUrl: `${address}/v1`, models: [{ id: model, name: model, maxTokens: 10000 }] } }
+    llm: { provider: { name: 'studio-fixture', api: 'openai-completions', apiKey: '-', baseUrl: `${address}/v1`, ...extra, models: [{ id: model, name: model, maxTokens: 10000 }] } }
   }))
   setup('model-a')
   delete process.env.VULCAIN_CHAT_BACKEND
@@ -529,6 +543,23 @@ try {
   assert.deepEqual(grouped.plan.lessons[0].additionalSupportIds, ['manual-1', 'manual-2'])
   assert.deepEqual(grouped.plan.lessons[0].skills, ['CO', 'CE', 'EOI'])
   assert.equal(grouped.plan.lessons[1].supportId, 'closing')
+  const mixedLocators = await call(http, 'update_course', {
+    ...ref(grouped),
+    supports: [
+      { ...manual[0], locator: 'Page 84' },
+      { ...manual[1], locator: 'p. 84' },
+      { ...manual[2], locator: 'pages 84' },
+      { ...manual[2], id: 'closing', title: 'Last article', locator: 'p. 85' }
+    ]
+  })
+  replies.push(JSON.stringify({ ...grouped.plan, lessons: ['page-1', 'page-2'].map(supportId => ({
+    ...first, skills: ['EOI'], supportId, additionalSupportIds: []
+  })) }))
+  const replanned = await call(http, 'preview_plan', { ...ref(mixedLocators), engine: 'model', instruction: 'Refais tout le plan en gardant les groupes.' })
+  const replanContext = JSON.parse(requests.at(-1).messages.at(-1).content)
+  assert.deepEqual(replanContext.supports.map(s => s.id), ['page-1', 'page-2'])
+  assert.equal(replanned.plan.lessons[0].supportId, 'manual-0')
+  assert.deepEqual(replanned.plan.lessons[0].additionalSupportIds, ['manual-1', 'manual-2'])
   const modelPlan = { ...plan, question: 'Who could cross the threshold?' }
   replies.push('```json\n' + JSON.stringify(modelPlan) + '\n```')
   const proposed = await call(http, 'plan_course', { ...ref(conversation), engine: 'model' })
@@ -539,6 +570,12 @@ try {
   replies.push(JSON.stringify({ ...modelPlan, grammar: '' }), JSON.stringify(modelPlan))
   const retried = await call(http, 'preview_plan', { ...ref(proposed), engine: 'model' })
   assert.equal(retried.plan.grammar, modelPlan.grammar)
+  setup('custom-reasoning-model', { reasoningEffort: 'low', jsonMode: true })
+  replies.push(JSON.stringify({ items: manual.map(({ kind, title }) => ({ kind, title, page: 1, printed: '84' })) }))
+  const configuredModel = await call(http, 'index_document', { pages: ['Intro / Interview / Story'] })
+  assert.equal(configuredModel.items.length, 3)
+  assert.equal(requests.at(-1).reasoning_effort, 'low')
+  assert.equal(requests.at(-1).response_format.type, 'json_object')
   setup('opencode-go/deepseek-v4.1-flash')
   replies.push(JSON.stringify({ items: manual.map(({ kind, title }) => ({ kind, title, page: 1, printed: '84' })) }))
   const inventory = await call(http, 'index_document', { pages: ['Intro / Interview / Story'] })
@@ -553,6 +590,36 @@ try {
   assert.deepEqual(focused.plan, { ...proposed.plan, lessons: [proposed.plan.lessons[0], change, proposed.plan.lessons[2]] })
   assert.equal((await call(http, 'get_course', { workspace, id: proposed.id })).revision, proposed.revision)
   assert.equal((await api('preview_plan', { ...ref(proposed), lesson: 9 })).statusCode, 400)
+  const agentLesson = { ...proposed.plan.lessons[1], title: 'Compare two voices on Ellis Island' }
+  replies.push(
+    { toolCalls: [
+      { id: 'call_search', name: 'search_supports', arguments: { query: 'Birmingham', web: true } },
+      { id: 'call_prop', name: 'propose_plan_change', arguments: { lesson: 2, instruction: 'Comparer deux témoignages.' } }
+    ] },
+    JSON.stringify(agentLesson),
+    'J’ai trouvé https://example.org/interview et ignoré https://invented.invalid/fake — vous pouvez vérifier l’aperçu de la séance 2.'
+  )
+  const sseRes = await fetch(`${base}/api/studio/discuss_course`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+    body: JSON.stringify({ ...ref(proposed), engine: 'model', message: 'Cherche un support sur Birmingham et adapte la séance 2.' })
+  })
+  assert.equal(sseRes.status, 200)
+  assert.match(sseRes.headers.get('content-type') ?? '', /text\/event-stream/)
+  const sseEvents = (await sseRes.text()).split('\n\n').filter(Boolean)
+    .map(frame => JSON.parse(frame.replace(/^data:\s*/, '')))
+  assert.ok(sseEvents.some(e => e.type === 'status' && /Recherche de supports/.test(e.label)))
+  assert.ok(sseEvents.some(e => e.type === 'status' && /aperçu du plan/.test(e.label)))
+  assert.ok(sseEvents.some(e => e.type === 'delta'))
+  const streamedResult = sseEvents.find(e => e.type === 'result')?.data
+  assert.ok(streamedResult)
+  assert.equal(streamedResult.proposal.lesson, 2)
+  assert.equal(streamedResult.proposal.plan.lessons[1].title, 'Compare two voices on Ellis Island')
+  assert.match(streamedResult.messages.at(-1).text, /https:\/\/example\.org\/interview/)
+  assert.match(streamedResult.messages.at(-1).text, /\[lien non vérifié retiré\]/)
+  assert.doesNotMatch(streamedResult.messages.at(-1).text, /invented\.invalid/)
+  assert.equal((await call(http, 'get_course', { workspace, id: proposed.id })).plan.lessons[1].title, proposed.plan.lessons[1].title)
+  const proposedAfterAgent = streamedResult
   setup('model-b')
   const details = {
     lessons: modelPlan.lessons.map(({ title }) => ({
@@ -563,7 +630,7 @@ try {
     criteria: ['Pertinence', 'Culture', 'Structure', 'Intelligibilité']
   }
   replies.push(JSON.stringify(details))
-  const generated = await call(http, 'build_course', { ...ref(proposed), engine: 'model', confirmed: true })
+  const generated = await call(http, 'build_course', { ...ref(proposedAfterAgent), engine: 'model', confirmed: true })
   assert.equal(requests.at(-1).model, 'model-b')
   assert.ok(generated.documents.student.includes(modelPlan.lessons[0].title))
   assert.ok(!generated.documents.student.includes('Unexpected replacement title'))

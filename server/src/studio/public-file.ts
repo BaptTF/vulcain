@@ -19,18 +19,23 @@ export function publicLink(url: URL) {
 
 export async function publicAddress(url: URL, signal: AbortSignal) {
   if (!publicLink(url)) throw new StudioError(400, denied, 'invalid_input')
-  const { address } = await lookup(url.hostname, { family: 4 })
-  if (ipaddr.parse(address).range() !== 'unicast') throw new StudioError(400, denied, 'invalid_input')
+  const resolved = await lookup(url.hostname, { all: true }) as unknown
+  const records = (Array.isArray(resolved) ? resolved : resolved ? [resolved] : []) as { address: string; family: number }[]
+  if (!records.length) throw new StudioError(422, 'Adresse introuvable.', 'search_unavailable')
+  for (const record of records) {
+    if (ipaddr.parse(record.address).range() !== 'unicast') throw new StudioError(400, denied, 'invalid_input')
+  }
   signal.throwIfAborted()
-  return address
+  return (records.find(r => r.family === 4) ?? records[0]).address
 }
 
 async function request(url: URL, signal: AbortSignal) {
   const host = url.hostname
   const address = await publicAddress(url, signal)
+  const family = ipaddr.parse(address).kind() === 'ipv6' ? 6 : 4
   return new Promise<IncomingMessage>((resolve, reject) => {
     get({
-      hostname: address, servername: host, path: url.pathname + url.search, agent: false, signal,
+      hostname: address, family, servername: host, path: url.pathname + url.search, agent: false, signal,
       headers: { Host: host, Accept: 'text/html, application/pdf, application/octet-stream', 'Accept-Encoding': 'identity' }
     }, resolve).on('error', reject)
   })
@@ -39,11 +44,13 @@ async function request(url: URL, signal: AbortSignal) {
 type Resource = { url: URL; html: string; pdf?: undefined } | { url: URL; pdf: Buffer; html?: undefined }
 
 export function reader(signal: AbortSignal) {
-  let budget = 18 * 1024 * 1024
-  let requests = 22
+  let budget = 24 * 1024 * 1024
+  let requests = 32
   const download = async (url: URL, redirects = 0): Promise<Resource> => {
     signal.throwIfAborted()
-    if (--requests < 0 || budget <= 0) throw new Error()
+    if (--requests < 0 || budget <= 0) {
+      throw new StudioError(422, 'Trop de ressources à télécharger depuis ce lien. Essayez une page plus précise.', 'length_limit')
+    }
     const response = await request(url, signal)
     try {
       const { statusCode, headers } = response
@@ -51,7 +58,12 @@ export function reader(signal: AbortSignal) {
         return download(new URL(headers.location, url), redirects + 1)
       }
       if (statusCode === 403 && /^(www\.)?calameo\.com$/.test(url.hostname)) return { url, html: '' }
-      if (statusCode !== 200) throw new Error()
+      if (statusCode === 401 || statusCode === 403) {
+        throw new StudioError(422, 'Ce site refuse l’accès public à cette page (accès restreint ou réservé aux abonnés).', 'search_unavailable')
+      }
+      if (statusCode === 404) throw new StudioError(422, 'Page ou PDF introuvable à cette adresse (404).', 'search_unavailable')
+      if (statusCode === 429) throw new StudioError(429, 'Le site distant limite temporairement les accès. Réessayez dans un instant.', 'rate_limit')
+      if (statusCode !== 200) throw new Error(`HTTP ${statusCode ?? 0}`)
       const type = headers['content-type']?.split(';')[0].trim().toLowerCase()
       const html = type === 'text/html' || type === 'application/xhtml+xml'
       if (!html && type !== 'application/pdf' && type !== 'application/octet-stream' && type !== 'application/x-pdf') {
@@ -67,7 +79,7 @@ export function reader(signal: AbortSignal) {
       for await (const chunk of response) {
         signal.throwIfAborted()
         budget -= chunk.length
-        if (budget < 0) throw new Error()
+        if (budget < 0) throw new StudioError(422, 'Ce lien dépasse la limite de téléchargement.', 'length_limit')
         size += chunk.length
         check(size)
         chunks.push(chunk)

@@ -481,6 +481,9 @@ body { margin: 0; }
   & .user-turn { align-self: flex-end; max-width: 85%; border-radius: 18px 18px 4px 18px; background: var(--pale); padding: 13px 18px; line-height: 1.6; white-space: pre-line; scroll-margin-top: 22px; }
   & .agent-label { font: 600 21px var(--serif); display: flex; align-items: center; gap: 8px; margin-bottom: 15px; }
   & .agent-label img { width: 26px; margin-top: -5px; }
+  & .proposal-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border: 1px solid var(--green); border-radius: 14px; background: var(--pale); }
+  & .proposal-card b { display: block; font-size: 14px; color: var(--green); }
+  & .proposal-card p { font-size: 13px; margin-top: 3px; }
   & .thread-sources { padding: 16px 20px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--white); }
   & .thread-sources p { font-size: 14px; padding: 11px 0; border-top: 1px solid var(--hairline); }
   & .thread-sources .row-head { margin-bottom: 8px; }

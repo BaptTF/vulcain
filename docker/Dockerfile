@@ -4,7 +4,7 @@ COPY package.json package-lock.json* ./
 COPY server/package.json server/
 COPY web/package.json web/
 COPY pi-ext/package.json pi-ext/
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
@@ -23,9 +23,6 @@ ENV VULCAIN_HOME=/data/.vulcain
 ENV VULCAIN_WORKSPACES=/data/workspaces
 ENV VULCAIN_HOST=0.0.0.0
 ENV PI_SKIP_VERSION_CHECK=1
-
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent \
-  && npm cache clean --force
 
 ARG TYPST_VERSION=0.15.1
 RUN curl -fsSL -o /tmp/typst.tar.xz \
