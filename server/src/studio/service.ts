@@ -177,8 +177,8 @@ function discussionTools(course: Course, drafts: Drafts, options: ServiceOptions
   }, {
     name: 'propose_plan_change', status: course.plan ? 'Préparation de l’aperçu du plan…' : 'Préparation du plan…',
     description: course.plan
-      ? 'Préparer un aperçu du plan modifié, ou d’une seule séance, quand le professeur demande un changement. Rien n’est enregistré avant sa validation.'
-      : 'Créer le premier plan de la séquence quand le professeur demande un plan ou une séquence. Il est enregistré directement.',
+      ? 'À appeler dès que le professeur demande de modifier le plan ou une séance (remplacer une activité, changer un support ou la tâche finale, refaire le plan). Prépare un aperçu, rien n’est enregistré avant sa validation.'
+      : 'À appeler dès que le professeur demande une séquence, un plan ou des séances. Crée et enregistre le premier plan de la séquence.',
     parameters: { type: 'object', properties: {
       instruction: { type: 'string', description: 'La demande du professeur, reformulée clairement.' },
       ...(course.plan ? { lesson: { type: 'integer', minimum: 1, maximum: count, description: 'Numéro de la seule séance à modifier, sinon omis.' } } : {}),
