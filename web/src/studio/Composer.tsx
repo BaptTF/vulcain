@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, ListChecks, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Clock3, GraduationCap, Paperclip, RefreshCw, Square, Upload, X } from 'lucide-react'
 import { gradeName, maxSupports, programmeKey, sessionCount, type Profile, type Support, type Topic } from './api'
 import { counts, LanguagePick, Picker, withGrade } from './Controls'
 import { webLinks } from './linkedDocument'
@@ -12,8 +12,6 @@ interface Props {
   setValue: (next: string) => void
   profile: Profile
   setProfile?: (p: Profile) => void
-  planMode: boolean
-  setPlanMode: (on: boolean) => void
   onSubmit: () => void
   openSupports: () => void
   documentMenu: ReactNode
@@ -24,7 +22,7 @@ interface Props {
   inputRef: RefObject<HTMLTextAreaElement>
 }
 
-export function Composer({ value, setValue, profile, setProfile, planMode, setPlanMode, onSubmit, openSupports, documentMenu, onDrop, supports, onRemove, stop, inputRef }: Props) {
+export function Composer({ value, setValue, profile, setProfile, onSubmit, openSupports, documentMenu, onDrop, supports, onRemove, stop, inputRef }: Props) {
   const composing = useRef(false)
   const full = supports.length >= maxSupports
   const { getRootProps, isDragActive } = useDropzone({
@@ -40,7 +38,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
     if (!stop && value.trim()) onSubmit()
   }
   return (
-    <form {...getRootProps({ role: 'form' })} className={`composer ${planMode ? 'planning' : ''}`} onSubmit={e => { e.preventDefault(); send() }}>
+    <form {...getRootProps({ role: 'form' })} className="composer" onSubmit={e => { e.preventDefault(); send() }}>
       {isDragActive && <div className="drop-message"><Upload />{full ? `${maxSupports} supports maximum` : 'Déposez votre document ici'}</div>}
       {!!supports.length && onRemove && <div className="attachments">{supports.map(s =>
         <div key={s.id}>
@@ -56,9 +54,7 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
             send()
           }
         }}
-        placeholder={setProfile
-          ? planMode ? 'Décrivez la séquence à planifier…' : 'Décrivez votre idée de cours, un thème, une envie…'
-          : planMode ? 'Quelles consignes intégrer au plan ?' : 'Précisez vos idées, posez une question…'}
+        placeholder={setProfile ? 'Décrivez votre idée de cours, collez un lien, demandez un plan…' : 'Posez une question, demandez une séance, un plan ou une modification…'}
         onChange={e => setValue(e.target.value)} />
       {!!webLinks(value).length && <p className="subtle link-hint">À l’envoi, Vulcain lira les liens publics et leurs PDF pour préparer le cours. Les extraits ne seront pas imprimés.</p>}
       <div className="compose-controls">
@@ -70,11 +66,8 @@ export function Composer({ value, setValue, profile, setProfile, planMode, setPl
           <LanguagePick profile={profile} set={setProfile} />
           <Picker icon={Clock3} label="Nombre de séances" value={String(profile.count)} options={counts} onChange={n => setProfile({ ...profile, count: +n })} />
         </div>}
-        <button className="plan-mode" type="button" aria-label="Mode plan" aria-pressed={planMode} onClick={() => setPlanMode(!planMode)} title="Préparer directement un plan modifiable, sans construire le cours">
-          <ListChecks size={18} /><span><span>Mode </span>plan</span><span aria-hidden="true" className="toggle" />
-        </button>
         {stop ? <button type="button" className="send" aria-label="Arrêter" onClick={stop}><Square size={17} fill="currentColor" /></button>
-          : <button type="submit" className="send" aria-label="Envoyer" disabled={!value.trim()} title={planMode ? 'Proposer un plan' : 'Envoyer'}><ArrowUp size={23} strokeWidth={2.2} /></button>}
+          : <button type="submit" className="send" aria-label="Envoyer" disabled={!value.trim()} title="Envoyer"><ArrowUp size={23} strokeWidth={2.2} /></button>}
       </div>
     </form>
   )

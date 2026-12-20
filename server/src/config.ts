@@ -19,7 +19,7 @@ export interface VulcainConfig {
   server: { host: string; port: number }
   workspaces: WorkspaceDef[]
   configWorkspace: string
-  llm?: { provider?: Record<string, unknown> }
+  llm?: { provider?: Record<string, unknown>; visionModel?: string }
   agent: { systemPrompt?: string }
   tools: {
     camofox?: { baseUrl: string; accessKey?: string }

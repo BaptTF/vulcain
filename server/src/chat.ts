@@ -1,5 +1,5 @@
-import { createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
-import type { AgentSession, AgentSessionEvent, ResourceLoader } from '@earendil-works/pi-coding-agent'
+import { createAgentSession, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
+import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai'
 import fs from 'node:fs'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -10,6 +10,7 @@ import { observeTurn } from './chat-logging.js'
 import { findWorkspace, loadConfig, type ResolvedWorkspace, type VulcainConfig } from './config.js'
 import { annotate, log, reference, type Fields } from './logging.js'
 import { McpRegistry } from './mcp.js'
+import { staticResources } from './pi-resources.js'
 import { syncPiModels } from './pisync.js'
 import { openModelRuntime } from './runtime.js'
 import {
@@ -255,22 +256,7 @@ class PiChatSession implements ChatSession {
   }
 }
 
-function personalResources(): ResourceLoader {
-  const runtime = createExtensionRuntime()
-  return {
-    getExtensions: () => ({ extensions: [], errors: [], runtime }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => 'Tu aides un professeur d’anglais à préparer et améliorer ses notes. Réponds dans la langue de la demande. Propose un texte prêt à copier. Tu ne peux ni ouvrir ni modifier les fichiers. Ne demande pas de données personnelles sur les élèves. Cite les sources de tes recherches.',
-    getSystemPromptSource: () => undefined,
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => {},
-    reload: async () => {}
-  }
-}
+const personalPrompt = 'Tu aides un professeur d’anglais à préparer et améliorer ses notes. Réponds dans la langue de la demande. Propose un texte prêt à copier. Tu ne peux ni ouvrir ni modifier les fichiers. Ne demande pas de données personnelles sur les élèves. Cite les sources de tes recherches.'
 
 export class PiChatBackend implements ChatBackend {
   private modelRuntime: ModelRuntime | null = null
@@ -327,7 +313,7 @@ export class PiChatBackend implements ChatBackend {
       cwd,
       modelRuntime,
       ...(personal ? {
-        model, settingsManager: SettingsManager.inMemory(), resourceLoader: personalResources(),
+        model, settingsManager: SettingsManager.inMemory(), resourceLoader: staticResources(personalPrompt),
         tools: customTools.map(t => t.name), sessionManager: sessionManager ?? SessionManager.inMemory(cwd)
       } : {}),
       ...(customTools.length > 0 ? { customTools } : {}),

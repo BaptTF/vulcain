@@ -223,7 +223,6 @@ body { margin: 0; }
   & .composer { padding: 9px; flex: none; }
   & .composer textarea { min-height: 54px; max-height: 130px; }
   & .compose-controls { flex-wrap: wrap; margin-top: 6px; }
-  & .plan-mode { display: none; }
 }
 .studio .lesson-input { font-size: 14px; color: var(--green); margin-top: 10px; }
 .studio .lesson-source { font-size: 14px; }
@@ -274,21 +273,14 @@ body { margin: 0; }
   background: var(--white);
   box-shadow: 0 8px 27px #38422d08, 0 3px 6px #2a39210a, 0 1px 2px #29322306;
   transition: box-shadow .2s, border-color .2s;
-  &:focus-within, &.planning { border-color: color-mix(in srgb, var(--green) 58%, var(--outline)); box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb, var(--green) 7%, transparent); }
+  &:focus-within { border-color: color-mix(in srgb, var(--green) 58%, var(--outline)); box-shadow: var(--shadow), 0 0 0 3px color-mix(in srgb, var(--green) 7%, transparent); }
   & textarea { display: block; padding: 2px 6px; min-height: 73px; width: 100%; resize: none; font-size: 16px; line-height: 1.5; }
   & textarea::placeholder { color: var(--muted); opacity: .88; }
   & .compose-controls, & .profile-controls { display: flex; align-items: center; gap: 8px; }
   & .compose-controls { margin-top: 11px; }
-  & .plan-mode, & .send { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; height: 36px; border-radius: 10px; gap: 6px; color: var(--soft-ink); }
-  & .plan-mode:hover { background: var(--hover); }
+  & .send { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; height: 36px; border-radius: 10px; gap: 6px; color: var(--soft-ink); }
   & .drop-message { position: absolute; inset: 5px; z-index: 1; border-radius: 16px; pointer-events: none; background: var(--pale); color: var(--green); font-weight: 600; display: flex; justify-content: center; align-items: center; gap: 10px; border: 2px dashed; }
-  & .plan-mode { padding: 0 6px; margin-left: auto; font-size: 13px; font-weight: 530; }
-  & .toggle { width: 27px; border-radius: 9px; display: flex; align-items: center; height: 16px; margin-left: 3px; padding: 2px; background: #c5cbc6; transition: background .2s; }
-  & .toggle::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: white; box-shadow: 0 1px 2px #0002; transition: transform .2s; }
-  & .plan-mode[aria-pressed=true] { color: var(--green); }
-  & .plan-mode[aria-pressed=true] .toggle { background: var(--solid); }
-  & .plan-mode[aria-pressed=true] .toggle::after { transform: translateX(11px); }
-  & .send { background: var(--solid); color: white; border-radius: 50%; width: 40px; height: 40px; margin-left: 1px; }
+  & .send { background: var(--solid); color: white; border-radius: 50%; width: 40px; height: 40px; margin-left: auto; }
   & .send:disabled { opacity: .93; }
   & .attachments { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
   & .attachments > div { display: flex; max-width: 100%; align-items: center; background: var(--pale); border-radius: 8px; }
@@ -326,17 +318,14 @@ body { margin: 0; }
 }
 .studio .composer .picker { padding: 0 7px; gap: 5px; }
 @container (max-width: 780px) {
-  .studio .home .profile-controls .picker svg:not(:last-of-type), .studio .home .plan-mode svg { display: none; }
+  .studio .home .profile-controls .picker svg:not(:last-of-type) { display: none; }
 }
 @container (max-width: 710px) {
   .studio .composer .compose-controls, .studio .composer .profile-controls { column-gap: 6px; }
-  .studio .composer .picker, .studio .composer .plan-mode { font-size: 12px; gap: 4px; padding-inline: 6px; }
-  .studio .composer .plan-mode svg, .studio .composer .plan-mode span span { display: none; }
-  .studio .composer .plan-mode > span::first-letter { text-transform: uppercase; }
+  .studio .composer .picker { font-size: 12px; gap: 4px; padding-inline: 6px; }
 }
 @container (max-width: 300px) {
   .studio .composer .document-trigger svg:last-of-type { display: none; }
-  .studio .composer .plan-mode { padding-inline: 2px; }
   .studio .composer .compose-controls { column-gap: 4px; }
 }
 .studio .ideas {
@@ -484,6 +473,12 @@ body { margin: 0; }
   & .proposal-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border: 1px solid var(--green); border-radius: 14px; background: var(--pale); }
   & .proposal-card b { display: block; font-size: 14px; color: var(--green); }
   & .proposal-card p { font-size: 13px; margin-top: 3px; }
+  & .plan-sketch { padding: 14px 18px; border: 1px dashed var(--green); border-radius: 14px; background: var(--white); }
+  & .plan-sketch > b { display: block; font-size: 13px; color: var(--green); margin-bottom: 6px; }
+  & .plan-sketch .sketch-question { font: 600 17px var(--serif); margin-bottom: 8px; }
+  & .plan-sketch ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  & .plan-sketch li span { font-weight: 600; }
+  & .plan-sketch li small { display: block; color: var(--muted); font-size: 12.5px; }
   & .thread-sources { padding: 16px 20px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--white); }
   & .thread-sources p { font-size: 14px; padding: 11px 0; border-top: 1px solid var(--hairline); }
   & .thread-sources .row-head { margin-bottom: 8px; }

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defaultProfile, docKinds, grades, languages, maxExcerptLength, maxSupports, media, skills, type Programme } from './curriculum.js'
+import { defaultProfile, docKinds, grades, languages, maxCorpusText, maxExcerptLength, maxSourceLength, maxSupports, media, skills, type DocKind, type Programme } from './curriculum.js'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const axis = z.int().min(1).max(6)
@@ -27,14 +27,14 @@ export const supportSchema = z.strictObject({
   studentPrompt: text(600).optional(),
   teacherKey: text(800).optional(),
   excerpt: text(maxExcerptLength).optional(),
-  sourceText: text(maxExcerptLength).optional(),
+  sourceText: text(maxSourceLength).optional(),
   locator: text(160).optional(),
   reviewed: z.boolean().optional()
 }).refine(s => s.url || s.excerpt || s.locator, 'Ajouter un lien, un repère ou un extrait.')
 export const supports = z.array(supportSchema).max(maxSupports).refine(
   rows => new Set(rows.map(s => s.id)).size === rows.length,
   'Un même support ne peut être ajouté qu’une fois.'
-).refine(rows => rows.reduce((size, s) => size + (s.excerpt?.length ?? 0) + (s.sourceText?.length ?? 0), 0) <= 120000, 'Limitez le total des extraits à 120 000 caractères.')
+).refine(rows => rows.reduce((size, s) => size + (s.excerpt?.length ?? 0) + (s.sourceText?.length ?? 0), 0) <= maxCorpusText, 'Limitez le total des extraits à 120 000 caractères.')
 export const lessonSchema = z.strictObject({
   title: text(160), goal: text(600), activity: text(1200),
   input: text(900).optional(),
@@ -102,19 +102,39 @@ export type PublicPage = {
   markers?: PageMarker[]
   warning?: string
 }
+/** Prepared by the agent, applied only by the teacher. `revision` is the course revision it was computed from. */
 export type PlanProposalDraft = {
-  plan: Plan
-  profile: Profile
+  plan?: Plan
+  profile?: Profile
   lesson?: number
   instruction?: string
+  additions?: Support[]
+  revision?: number
 }
+export type DocumentDraft = {
+  kind: DocKind
+  text: string
+  instruction: string
+  lesson?: number
+  revision?: number
+}
+export type PlanSketch = { question?: string; lessons: { title?: string; goal?: string }[] }
 export type StudioStreamEvent =
   | { type: 'status'; label: string }
   | { type: 'delta'; text: string }
   | { type: 'reset' }
+  | { type: 'plan'; sketch: PlanSketch }
+  | { type: 'progress'; done: number; total: number }
   | { type: 'result'; data: unknown }
   | { type: 'error'; status: number; error: string }
-export type Generation = Course & { warning?: string; engine?: 'guided' | 'model'; proposal?: PlanProposalDraft }
+export type Generation = Course & {
+  warning?: string; engine?: 'guided' | 'model'; proposal?: PlanProposalDraft; documentDraft?: DocumentDraft
+}
+export const pageImage = z.strictObject({
+  data: z.string().max(3_000_000).regex(/^[A-Za-z0-9+/=]+$/),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp'])
+})
+export type PageImage = z.infer<typeof pageImage>
 const workspace = text(250)
 const locate = { workspace, id: z.uuid() }
 const modify = { ...locate, revision: z.int().positive().describe('Révision courante retournée par get_course.') }
@@ -131,7 +151,8 @@ export const inputs = {
   read_page: z.strictObject({ url: publicUrl, pageOnly: z.boolean().optional().describe('Lire uniquement la page HTML, sans suivre les PDF ou les pages du chapitre.') }),
   save_pdf: z.strictObject({ workspace, url: publicUrl, confirmed: z.literal(true).describe('Accord du professeur pour conserver le PDF dans ses notes.') }),
   index_document: z.strictObject({
-    pages: z.array(z.string().max(4000)).min(1).max(100).refine(p => p.some(t => t.trim()) && p.join('').length <= 50000, 'Vérifiez les passages à analyser (50 000 caractères maximum).')
+    pages: z.array(z.string().max(4000)).min(1).max(100).refine(p => p.some(t => t.trim()) && p.join('').length <= 50000, 'Vérifiez les passages à analyser (50 000 caractères maximum).'),
+    images: z.array(pageImage).max(24).optional().describe('Images des pages, dans le même ordre, quand un modèle de vision est configuré.')
   }),
   list_courses: z.strictObject({ workspace }),
   get_course: z.strictObject(locate),

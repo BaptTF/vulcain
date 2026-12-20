@@ -17,6 +17,7 @@ import { detectProfile, guidedPlan, guidedDetails, shortTitle } from '../server/
 import { ideasFor } from '../server/dist/studio/topics.js'
 import { topicSupports } from '../server/dist/studio/supports.js'
 import { extractPage } from '../server/dist/studio/read-page.js'
+import { lessonSection } from '../server/dist/studio/assistant.js'
 import { checkLinks } from './links.mjs'
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vulcain-studio-test-'))
@@ -599,15 +600,16 @@ try {
     JSON.stringify(agentLesson),
     'J’ai trouvé https://example.org/interview et ignoré https://invented.invalid/fake — vous pouvez vérifier l’aperçu de la séance 2.'
   )
-  const sseRes = await fetch(`${base}/api/studio/discuss_course`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify({ ...ref(proposed), engine: 'model', message: 'Cherche un support sur Birmingham et adapte la séance 2.' })
-  })
-  assert.equal(sseRes.status, 200)
-  assert.match(sseRes.headers.get('content-type') ?? '', /text\/event-stream/)
-  const sseEvents = (await sseRes.text()).split('\n\n').filter(Boolean)
-    .map(frame => JSON.parse(frame.replace(/^data:\s*/, '')))
+  const stream = async (action, payload) => {
+    const res = await fetch(`${base}/api/studio/${action}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(payload)
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
+    const raw = await res.text()
+    return { raw, events: raw.split('\n\n').filter(frame => frame.startsWith('data:')).map(frame => JSON.parse(frame.slice(5))) }
+  }
+  const { events: sseEvents } = await stream('discuss_course', { ...ref(proposed), engine: 'model', message: 'Cherche un support sur Birmingham et adapte la séance 2.' })
   assert.ok(sseEvents.some(e => e.type === 'status' && /Recherche de supports/.test(e.label)))
   assert.ok(sseEvents.some(e => e.type === 'status' && /aperçu du plan/.test(e.label)))
   assert.ok(sseEvents.some(e => e.type === 'delta'))
@@ -619,7 +621,26 @@ try {
   assert.match(streamedResult.messages.at(-1).text, /\[lien non vérifié retiré\]/)
   assert.doesNotMatch(streamedResult.messages.at(-1).text, /invented\.invalid/)
   assert.equal((await call(http, 'get_course', { workspace, id: proposed.id })).plan.lessons[1].title, proposed.plan.lessons[1].title)
-  const proposedAfterAgent = streamedResult
+  assert.equal(streamedResult.proposal.revision, streamedResult.revision)
+  assert.ok(!streamedResult.messages.some(m => m.role === 'user' && m.text === 'Comparer deux témoignages.'))
+  const renamed = await call(http, 'update_course', { ...ref(streamedResult), title: 'Renamed elsewhere' })
+  assert.equal((await api('save_plan', { workspace, id: proposed.id, revision: streamedResult.proposal.revision, plan: streamedResult.proposal.plan })).statusCode, 409)
+  const proposedAfterAgent = await call(http, 'update_course', { ...ref(renamed), title: streamedResult.title })
+  const fresh = await call(http, 'create_course', { workspace, brief: 'Ellis Island en première, 3 séances.' })
+  process.env.VULCAIN_SSE_HEARTBEAT_MS = '5'
+  replies.push(
+    { toolCalls: [{ id: 'call_plan', name: 'propose_plan_change', arguments: { instruction: 'Prépare la séquence en trois séances.' } }] },
+    JSON.stringify(modelPlan),
+    'Le plan est prêt : trois séances autour d’Ellis Island.'
+  )
+  const agentPlan = await stream('discuss_course', { ...ref(fresh), engine: 'model', message: 'Fais-moi le plan.' })
+  delete process.env.VULCAIN_SSE_HEARTBEAT_MS
+  assert.match(agentPlan.raw, /^: ping$/m)
+  assert.ok(agentPlan.events.some(e => e.type === 'plan' && e.sketch.question))
+  const landed = agentPlan.events.find(e => e.type === 'result').data
+  assert.equal(landed.plan.question, modelPlan.question)
+  assert.equal(landed.proposal, undefined)
+  assert.equal(landed.revision, fresh.revision + 2)
   setup('model-b')
   const details = {
     lessons: modelPlan.lessons.map(({ title }) => ({
@@ -638,11 +659,28 @@ try {
   assert.ok(!generated.documents.student.includes('Réponse réservée au professeur.'))
   assert.ok(generated.documents.student.includes('Look for the speaker.'))
   assert.equal((await api('save_plan', { ...ref(focused), plan: focused.plan })).statusCode, 409)
+  const section = lessonSection(generated.documents.student, 'student', 1)
+  assert.ok(section)
+  replies.push(
+    { toolCalls: [{ id: 'call_doc', name: 'propose_document_edit', arguments: { document: 'student', lesson: 1, instruction: 'Ajoute un mot-clé à souligner.' } }] },
+    section.text.replace('Look for the speaker.', 'Look for the speaker and underline one key word.'),
+    'Voici la séance 1 modifiée sur la fiche élève, à vérifier avant de l’appliquer.'
+  )
+  const revisedSheet = await call(http, 'discuss_course', { ...ref(generated), engine: 'model', document: 'student', message: 'Rends la séance 1 plus guidée.' })
+  assert.equal(revisedSheet.documentDraft.kind, 'student')
+  assert.equal(revisedSheet.documentDraft.lesson, 1)
+  assert.equal(revisedSheet.documentDraft.revision, revisedSheet.revision)
+  assert.match(revisedSheet.documentDraft.text, /underline one key word/)
+  assert.equal(revisedSheet.documentDraft.text.replace('Look for the speaker and underline one key word.', 'Look for the speaker.'), generated.documents.student)
+  assert.deepEqual(revisedSheet.documents, generated.documents)
+  assert.equal((await api('edit_document', { workspace, id: generated.id, revision: generated.revision, kind: 'student', text: revisedSheet.documentDraft.text })).statusCode, 409)
+  const applied = await call(http, 'edit_document', { workspace, id: generated.id, revision: revisedSheet.documentDraft.revision, kind: 'student', text: revisedSheet.documentDraft.text })
+  assert.match(applied.documents.student, /underline one key word/)
   replies.push('Fais repérer le locuteur.')
-  const alongside = await call(http, 'discuss_course', { ...ref(generated), document: 'student', message: 'Que manque-t-il sur la fiche ?' })
+  const alongside = await call(http, 'discuss_course', { ...ref(applied), document: 'student', message: 'Que manque-t-il sur la fiche ?' })
   assert.match(JSON.stringify(requests.at(-1).messages), /Look for the speaker/)
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /Réponse réservée au professeur/)
-  assert.deepEqual(alongside.documents, generated.documents)
+  assert.deepEqual(alongside.documents, applied.documents)
   assert.deepEqual(alongside.plan, generated.plan)
   const incomplete = structuredClone(details)
   delete incomplete.lessons[0].answer

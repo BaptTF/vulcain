@@ -24,6 +24,7 @@
     "ipaddr.js": "2.5.0",
     "markdown-it": "^14.1.0",
     "openid-client": "6.9.1",
+    "partial-json": "0.1.7",
     "pg": "8.16.3",
     "pino": "10.3.1",
     "zod": "4.5.4"

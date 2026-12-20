@@ -1,17 +1,11 @@
 import { request } from '../api'
 import { sheetMarkdown } from '../../../server/src/studio/documents'
-import { maxExcerptLength, maxSupports, pdfPage, type LinkChoice, type PublicPage, type Support } from './api'
+import { contextText, fitSources, markerSupports, sourceBudget, supportKey } from '../../../server/src/studio/linked'
+import { detectMarkers, type Marker } from '../../../server/src/studio/markers'
+import { maxSourceLength, maxSupports, pdfPage, type LinkChoice, type PublicPage, type Support } from './api'
 import { importDocument } from './importDocument'
-import { detectMarkers, type Marker } from './manual'
 
 export type LinkedDocument = PublicPage & { pages?: string[]; scanned?: boolean; page?: number }
-export const supportKey = () => `perso-${crypto.randomUUID()}`
-
-export function contextText(text: string, pages = [text]) {
-  if (text.length <= maxExcerptLength) return text
-  const limit = Math.floor(maxExcerptLength / pages.length) - 2
-  return pages.map(p => p.slice(0, limit)).join('\n\n').trim() || text.slice(0, maxExcerptLength)
-}
 
 export function webLinks(text: string) {
   return sheetMarkdown.linkify.match(text)?.filter(m => m.schema === 'https:') ?? []
@@ -47,17 +41,6 @@ export async function readLink(url: string, workspace: string, signal: AbortSign
     return { format: 'pdf', title, text: excerpt, url: resource, pages, scanned, page }
   }
   return response.json()
-}
-
-export function markerSupports(items: Marker[], publisher: string, url?: string, sourceUrl = url): Support[] {
-  return items.map((row, i) => ({
-    id: supportKey(), kind: row.kind, title: row.title.trim() || `${row.kind} ${i + 1}`,
-    publisher: publisher.slice(0, 150), locator: row.locator.trim() || `N° ${i + 1}`,
-    url: row.url || url, sourceUrl: (row.url || url) !== sourceUrl ? sourceUrl : undefined,
-    sourceText: row.sourceText, note: row.sourceText
-      ? 'Repère et passage public pour préparer le cours. Vérifier le support original.'
-      : 'Repère de manuel uniquement. Consulter le support original.'
-  }))
 }
 
 function unitNumber(value: string) {
@@ -124,23 +107,23 @@ export async function resolveLinks(text: string, existing: Support[], workspace:
     if (doc.warning) warnings.push(doc.warning)
     if (!doc.text && !doc.markers?.length) throw new Error('Seul le titre est public. Ajoutez un lien vers le chapitre ou joignez le fichier.')
     const title = doc.title || new URL(url).hostname
-    let markers: Marker[] = doc.markers ?? detectMarkers(doc.pages ?? [doc.text], doc.page, true)
+    let markers: Marker[] = doc.markers ?? detectMarkers(doc.pages ?? [doc.text], doc.page, maxSourceLength)
     if (markers.length > remaining) {
       const selected = await choose({ title: 'Quels supports garder ?', limit: remaining, choices: markers.map(m => ({
         title: `${m.kind} · ${m.title} · ${m.locator}`, url: m.url || url
       })) })
       markers = markers.filter((_, i) => selected.includes(i))
     }
-    if (markers.length) added.push(...markerSupports(markers, title, resource, url))
+    if (markers.length) added.push(...fitSources(markerSupports(markers, title, resource, url), [...existing, ...added]))
     else {
       const pages = doc.pages ?? [doc.text]
-      const partial = doc.text.length > maxExcerptLength
+      const budget = sourceBudget([...existing, ...added])
       added.push({
         id: supportKey(), kind: 'Document', title, publisher: new URL(url).hostname.slice(0, 150),
         url: resource, sourceUrl: resource === url ? undefined : url,
         locator: doc.page ? `Page ${doc.page}` : undefined,
-        sourceText: contextText(doc.text, pages),
-        note: `${doc.format === 'pdf' ? 'PDF' : 'Page publique'} · ${partial ? 'Passages sélectionnés' : 'Texte lu'} pour préparer le cours.`
+        sourceText: contextText(doc.text, pages, budget) || undefined,
+        note: `${doc.format === 'pdf' ? 'PDF' : 'Page publique'} · ${doc.text.length > budget ? 'Passages sélectionnés' : 'Texte lu'} pour préparer le cours.`
       })
     }
     const sources = added.slice(offset - existing.length)

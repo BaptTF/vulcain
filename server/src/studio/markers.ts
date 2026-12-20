@@ -1,4 +1,4 @@
-import { maxExcerptLength, type Support } from './api'
+import type { Support } from './contract.js'
 
 export type Marker = Pick<Support, 'kind' | 'title' | 'url' | 'sourceText'> & { locator: string }
 
@@ -9,6 +9,7 @@ const formats: Record<string, Support['kind']> = {
   text: 'Texte', texte: 'Texte', article: 'Texte', extract: 'Texte', extrait: 'Texte', poem: 'Texte',
   doc: 'Document', document: 'Document'
 }
+const label = /^(?:\d+[.)]?\s*)?(vid[eé]o|audio|podcast|recording|track|listen|image|img|photo|picture|illustration|cartoon|painting|poster|map|infographic|text[e]?|article|extract|extrait|poem|doc(?:ument)?\.?)\s*(?:[A-Z0-9]{1,3}\s*)?[:–—-]\s*(.{1,160})$/i
 
 function pageNumber(text: string) {
   const footer = text.trim().slice(-180)
@@ -17,9 +18,9 @@ function pageNumber(text: string) {
     ?? text.match(/\b[A-Z]{2,10}P(\d{2,4})\b/)?.[1]
 }
 
-export function detectMarkers(pages: string[], target?: number, includeContext = false): Marker[] {
+/** Ordered media markers, page by page. With `context`, each page group keeps up to that many characters of page text as preparation text. */
+export function detectMarkers(pages: string[], target?: number, context = 0): Marker[] {
   const items: Marker[] = []
-  const labelRe = /^(?:\d+[.)]?\s*)?(vid[eé]o|audio|podcast|recording|track|listen|image|img|photo|picture|illustration|cartoon|painting|poster|map|infographic|text[e]?|article|extract|extrait|poem|doc(?:ument)?\.?)\s*(?:[A-Z0-9]{1,3}\s*)?[:–—-]\s*(.{1,160})$/i
   for (const [index, text] of pages.entries()) {
     const start = items.length
     const seen = new Set<string>()
@@ -37,13 +38,11 @@ export function detectMarkers(pages: string[], target?: number, includeContext =
     const read = /\bread (?:the |this )?(?:text|article|excerpt|extract)\b/i.test(text)
     for (const [i, line] of lines.entries()) {
       if (items.length >= 48) break
-      const label = line.match(labelRe)
-      if (label) {
-        const key = label[1].toLowerCase().replace('é', 'e').replace(/\.$/, '')
-        const kind = formats[key]
-        if (!kind) continue
-        if (kind === 'Image' && /^(placeholder |animation |logo |world$)/i.test(label[2])) continue
-        push({ kind, title: label[2].trim(), locator })
+      const found = line.match(label)
+      if (found) {
+        const kind = formats[found[1].toLowerCase().replace('é', 'e').replace(/\.$/, '')]
+        if (!kind || (kind === 'Image' && /^(placeholder |animation |logo |world$)/i.test(found[2]))) continue
+        push({ kind, title: found[2].trim(), locator })
         continue
       }
       const credits = [...line.matchAll(/["”»]\s*,?\s*([^,"”]{2,55}),\s*(?:19|20)\d{2}\b/g)]
@@ -51,18 +50,17 @@ export function detectMarkers(pages: string[], target?: number, includeContext =
       const quoted = credits.length === 1 && line.match(/[“"«]([^"”»]{3,100})["”»]/)?.[1]
       for (const credit of credits) {
         const source = credit[1].trim()
-        const kind: Support['kind'] = watch ? 'Vidéo' : listen ? 'Audio' : 'Document'
-        push({ kind, title: quoted ? `${quoted} · ${source}` : source, locator })
+        push({ kind: watch ? 'Vidéo' : listen ? 'Audio' : 'Document', title: quoted ? `${quoted} · ${source}` : source, locator })
       }
       const next = lines[i + 1]
       if (read && next && /^[A-Z][\p{L} ’'!?:-]{2,65}$/u.test(next) && !/^(watch|read|listen|look|unit)\b/i.test(next)) {
         push({ kind: 'Texte', title: next, locator })
       }
     }
-    if (includeContext && items.length > start) {
+    if (context > 0 && items.length > start) {
       const group = items.slice(start)
       const support = group.find(item => item.kind === 'Texte') ?? group[0]
-      support.sourceText = text.trim().slice(0, Math.floor(maxExcerptLength / pages.length))
+      support.sourceText = text.trim().slice(0, context) || undefined
     }
     if (items.length >= 48) break
   }

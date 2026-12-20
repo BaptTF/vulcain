@@ -7,10 +7,12 @@ export type PiProviderConfig = {
   compat?: unknown
 }
 
-export function buildPiModelsDoc(provider: PiProviderConfig): {
+export function buildPiModelsDoc(provider: PiProviderConfig, vision?: string): {
   providers: Record<string, Record<string, unknown>>
 } {
   const name = provider.name ?? 'custom'
+  const models = provider.models ?? []
+  const listed = models.some(m => (m as { id?: unknown } | null)?.id === vision)
   return {
     providers: {
       [name]: {
@@ -18,7 +20,7 @@ export function buildPiModelsDoc(provider: PiProviderConfig): {
         api: provider.api,
         ...(provider.apiKey !== undefined ? { apiKey: provider.apiKey } : {}),
         ...(provider.compat !== undefined ? { compat: provider.compat } : {}),
-        models: provider.models ?? []
+        models: vision && !listed ? [...models, { id: vision, name: vision, input: ['text', 'image'], maxTokens: 8192 }] : models
       }
     }
   }

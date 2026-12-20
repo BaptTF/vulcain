@@ -15,6 +15,8 @@
     "start": "npm run start -w server",
     "mcp": "node server/dist/studio/stdio.js",
     "test:studio": "node test/studio.mjs",
+    "test:units": "node test/markers.mjs && node --import tsx test/typst.mjs",
+    "eval:studio": "node scripts/eval-studio.mjs",
     "test:accounts": "node test/accounts.mjs",
     "test:postgres": "node test/postgres.mjs",
     "db:generate": "npm run db:generate -w server --",

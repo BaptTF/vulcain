@@ -3,7 +3,7 @@ import { withReference } from '../identity'
 import type { Action, Course, Input, Results, StudioStreamEvent } from '../../../server/src/studio/contract'
 
 export type {
-  Action, Copies, Course, Generation, Input, Lesson, LinkChoice, PageMarker, Plan, PlanProposalDraft,
+  Action, Copies, Course, DocumentDraft, Generation, Input, Lesson, LinkChoice, PageMarker, Plan, PlanProposalDraft, PlanSketch,
   Profile, PublicPage, Report, Results, Search, StudioStreamEvent, Summary, Support
 } from '../../../server/src/studio/contract'
 export * from '../../../server/src/studio/curriculum'

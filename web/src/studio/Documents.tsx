@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { Archive, Check, ChevronDown, Clipboard, Download, FileDown, FilePenLine, FileText, FolderPlus, LoaderCircle } from 'lucide-react'
 import DOMPurify from 'dompurify'
-import { sheetLabel, sheetMarkdown as md } from '../../../server/src/studio/documents'
+import { sheetMarkdown as md } from '../../../server/src/studio/documents'
+import { typst } from './typstSource'
 import { docKinds, docName, errorMessage, ref, studio, type Copies, type Course, type DocKind, type Input } from './api'
 import { Modal } from './Controls'
 import { download, downloadWord } from '../download'
@@ -19,83 +20,10 @@ export function Markdown({ text }: { text: string }) {
   return <div className="studio-markdown" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
-export function typst(text: string, kind: DocKind) {
-  const quote = (value: string) => JSON.stringify(value.replace(/\p{Cc}/gu, ' '))
-  const lines = [
-    '#set page(paper: "a4", margin: 20mm, numbering: "1 / 1")',
-    `#set text(font: "Atkinson Hyperlegible", size: 11pt, lang: "${kind === 'student' ? 'en' : 'fr'}")`,
-    '#set par(leading: 0.7em, spacing: 0.85em)',
-    '#show heading: set text(fill: rgb("174f45"))',
-    '#show link: it => text(fill: rgb("175c54"), underline(it))',
-    `#text(size: 9pt, fill: rgb("566761"), ${quote(sheetLabel(kind))})`,
-    '#line(length: 100%, stroke: 0.5pt + rgb("a7bcb1"))'
-  ]
-  let prefix = ''
-  let table: string[][] | undefined
-  let quoteLines: string[] | undefined
-  const lists: ('ul' | 'ol')[] = []
-  const emit = (value: string) => {
-    if (quoteLines) quoteLines.push(value)
-    else lines.push(value)
-  }
-  for (const token of md.parse(text, {})) {
-    if (token.type === 'blockquote_open') quoteLines = []
-    if (token.type === 'blockquote_close' && quoteLines) {
-      if (quoteLines.length) {
-        lines.push(`#block(inset: (left: 10pt, y: 4pt), stroke: (left: 2pt + rgb("175c54")))[\n${quoteLines.join('\n\n')}\n]`)
-      }
-      quoteLines = undefined
-    }
-    if (token.type === 'bullet_list_open') lists.push('ul')
-    if (token.type === 'ordered_list_open') lists.push('ol')
-    if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') lists.pop()
-    if (token.type === 'table_open') table = []
-    if (token.type === 'tr_open') table?.push([])
-    if (token.type === 'table_close' && table) {
-      const [headers, ...rows] = table
-      const columns = kind === 'assessment' && headers.length === 2 ? '(1fr, 28mm)' : headers.length
-      emit(`#table(columns: ${columns}, inset: 6pt, stroke: 0.5pt + rgb("bdcec4"),
-        fill: (_, row) => if row == 0 { rgb("e1eee7") },
-        table.header(${headers.map(cell => `[#strong[${cell}]]`).join(', ')}),
-        ${rows.flat().map(cell => `[${cell}]`).join(', ')}
-      )`)
-      table = undefined
-    }
-    if (token.type === 'heading_open') prefix = '='.repeat(Number(token.tag.slice(1))) + ' '
-    if (token.type === 'list_item_open') {
-      const indent = '  '.repeat(Math.max(0, lists.length - 1))
-      prefix = `${indent}${lists.at(-1) === 'ol' ? '+ ' : '- '}`
-    }
-    if (token.type === 'hr') emit('#line(length: 100%)')
-    if (token.type === 'code_block' || token.type === 'fence') emit(`#raw(${quote(token.content)}, block: true)`)
-    if (token.type !== 'inline') continue
-    let link = false
-    const body = (token.children ?? []).map(child => {
-      if (child.type === 'link_open') {
-        const url = child.attrGet('href') || ''
-        link = /^https?:\/\//i.test(url)
-        return link ? `#link(${quote(url)})[` : ''
-      }
-      if (child.type === 'link_close') return link ? ']' : ''
-      if (child.type === 'softbreak' || child.type === 'hardbreak') return '#linebreak()'
-      if (child.type === 'strong_open') return '#strong['
-      if (child.type === 'em_open') return '#emph['
-      if (child.type === 'strong_close' || child.type === 'em_close') return ']'
-      if (child.type === 'code_inline') return `#raw(${quote(child.content)})`
-      return child.content ? `#text(${quote(child.content)})` : ''
-    }).join('')
-    if (table) table.at(-1)?.push(body)
-    else emit(prefix + body)
-    prefix = ''
-  }
-  return lines.join('\n\n')
-}
-
-export function DocumentsView({ workspace, course, save, onSelect }: {
-  workspace: string; course: Course; save: (kind: DocKind, text: string, revision: number) => Promise<boolean>
+export function DocumentsView({ workspace, course, kind, save, onSelect }: {
+  workspace: string; course: Course; kind: DocKind; save: (kind: DocKind, text: string, revision: number) => Promise<boolean>
   onSelect: (kind: DocKind) => void
 }) {
-  const [kind, setKind] = useState<DocKind>('teacher')
   const [draft, setDraft] = useState<{ text: string; revision: number }>()
   const [format, setFormat] = useState<Input<'export_documents'>['format']>()
   const [copies, setCopies] = useState<Copies>()
@@ -150,7 +78,7 @@ export function DocumentsView({ workspace, course, save, onSelect }: {
     <div className="docs">
       {course.outdated && <p className="notice">Ces fiches correspondent à une ancienne version. Validez le plan mis à jour pour les reconstruire.</p>}
       <div className="document-nav">
-        <div className="segments">{docKinds.map(key => <button key={key} aria-pressed={key === kind} onClick={() => { setKind(key); onSelect(key); setError('') }}>{docName[key]}</button>)}</div>
+        <div className="segments">{docKinds.map(key => <button key={key} aria-pressed={key === kind} onClick={() => { onSelect(key); setError('') }}>{docName[key]}</button>)}</div>
         <div className="buttons document-actions">
           <div className="document-tools">
             <button className="icon-button" disabled={loading} aria-label="Modifier la fiche" title="Modifier la fiche" onClick={() => { setError(''); setDraft({ text, revision: course.revision }) }}><FilePenLine /></button>

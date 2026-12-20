@@ -81,7 +81,7 @@ export function Supports({ initial, explore, profile, onSave, close, initialQuer
     }
   }, [query, profile.grade, profile.year, kind, axis, web, tab, adding])
 
-  if (adding) return <AddDocument workspace={workspace} choice={adding} guided={guided} remaining={maxSupports - selected.length} forSelection cancel={() => setAdding(undefined)} add={items => {
+  if (adding) return <AddDocument workspace={workspace} choice={adding} guided={guided} existing={selected} remaining={maxSupports - selected.length} forSelection cancel={() => setAdding(undefined)} add={items => {
     setSelected([...selected, ...items])
     setAdding(undefined)
     setTab('chosen')

@@ -1,10 +1,16 @@
 import { annotate, elapsed, isSlow, log, reference, scoped, type Fields } from '../logging.js'
-import { develop, discuss, indexDocument, propose, type DiscussionTools, type StudioEvents } from './assistant.js'
-import { type Action, type Course, type Input, type Plan, type Profile, type Results, completeProfile, inputs, planSchema, supports as corpusSchema } from './contract.js'
-import { curriculum, isCollege, preparedAxes, programmeKey } from './curriculum.js'
+import type { AgentTool } from './agent.js'
+import { develop, discuss, indexDocument, propose, reviseDocument, type StudioEvents } from './assistant.js'
+import {
+  type Action, type Course, type DocumentDraft, type Input, type Plan, type PlanProposalDraft, type Profile, type Results, type Support,
+  completeProfile, inputs, planSchema, publicUrl, supports as corpusSchema
+} from './contract.js'
+import { curriculum, docKinds, isCollege, maxSupports, media, preparedAxes, programmeKey, type DocKind } from './curriculum.js'
 import { documents } from './documents.js'
 import { detectProfile, shortTitle } from './guided.js'
-import { references, supportIds } from './materials.js'
+import { pageSupports } from './linked.js'
+import { detectMarkers } from './markers.js'
+import { pdfPage, references, supportIds } from './materials.js'
 import { readPage, type ReadOptions } from './read-page.js'
 import { CourseStore, exportDocuments, savePdf, StudioError, validateProfile } from './store.js'
 import { searchSupports, topicSupports } from './supports.js'
@@ -103,6 +109,124 @@ type Handlers = {
   [A in Action]: (args: Input<A>, signal?: AbortSignal) => Results[A] | Promise<Results[A]>
 }
 
+type Drafts = { proposal?: PlanProposalDraft; documentDraft?: DocumentDraft }
+const words = (value: unknown, limit: number) => typeof value === 'string' ? value.trim().slice(0, limit) : ''
+const links = { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Liens HTTPS publics déjà lus à joindre au corpus.' }
+
+/** Studio capabilities offered to the agent during a discussion turn. They read and prepare drafts; the teacher applies them. */
+function discussionTools(course: Course, drafts: Drafts, options: ServiceOptions): AgentTool[] {
+  const attach = async (raw: unknown, signal: AbortSignal, existing: Support[]) => {
+    const added: Support[] = []
+    for (const link of (Array.isArray(raw) ? raw : []).slice(0, 3)) {
+      const url = publicUrl.safeParse(link)
+      if (!url.success) throw new StudioError(400, 'Lien invalide : utilisez une adresse HTTPS publique.')
+      const page = await readPage(url.data, signal, options)
+      const room = maxSupports - existing.length - added.length
+      if (room < 1) throw new StudioError(409, 'Le corpus est complet : il faut retirer un support avant d’en ajouter.')
+      const found = pageSupports(page, url.data, [...existing, ...added], room)
+      if (!found.length) {
+        const choices = page.choices?.slice(0, 8).map(c => c.url).join(', ')
+        throw new StudioError(422, choices ? `Ce lien propose plusieurs documents. Choisis l’URL précise : ${choices}` : 'Aucun contenu exploitable sur ce lien.')
+      }
+      added.push(...found)
+    }
+    return added
+  }
+  const count = course.plan?.lessons.length ?? course.profile.count
+  const tools: AgentTool[] = [{
+    name: 'search_supports', status: 'Recherche de supports…',
+    description: 'Chercher des documents authentiques anglophones (catalogue vérifié, puis moteur web si web=true) à suggérer au professeur.',
+    parameters: { type: 'object', properties: {
+      query: { type: 'string', description: 'Mots-clés : thème, auteur, titre, notion.' },
+      web: { type: 'boolean', description: 'true pour interroger aussi le moteur web.' },
+      kind: { type: 'string', enum: [...media] }
+    }, required: ['query'] },
+    async run(input, signal) {
+      const query = words(input.query, 350)
+      if (!query) throw new StudioError(400, 'Requête vide.')
+      const kind = media.find(m => m === input.kind)
+      const { results, warning } = await searchSupports({ query, web: input.web === true, kind, grade: course.profile.grade, year: course.profile.year }, signal)
+      return { warning, results: results.slice(0, 6).map(({ title, publisher, kind, level, url, note, date, reviewed }) => ({ title, publisher, kind, level, url, note, date, reviewed })) }
+    }
+  }, {
+    name: 'read_page', status: 'Lecture du lien public…',
+    description: 'Lire un lien HTTPS public : page web, PDF direct ou lié, sommaire ou chapitre de manuel public. Renvoie le texte, les supports repérés dans l’ordre et les liens à suivre. N’enregistre rien.',
+    parameters: { type: 'object', properties: {
+      url: { type: 'string', description: 'Adresse HTTPS publique.' },
+      pageOnly: { type: 'boolean', description: 'true pour lire uniquement cette page, sans suivre ses PDF ou chapitres.' }
+    }, required: ['url'] },
+    async run(input, signal) {
+      const url = publicUrl.safeParse(input.url)
+      if (!url.success) throw new StudioError(400, 'Lien invalide : utilisez une adresse HTTPS publique.')
+      const page = await readPage(url.data, signal, { ...options, pageOnly: input.pageOnly === true })
+      const markers = page.markers ?? detectMarkers([page.text], pdfPage(url.data))
+      return {
+        format: page.format, title: page.title, url: page.url, warning: page.warning, text: page.text.slice(0, 12000),
+        choices: page.choices?.slice(0, 15), markers: markers.slice(0, 24).map(({ kind, title, locator, url }) => ({ kind, title, locator, url }))
+      }
+    }
+  }, {
+    name: 'propose_supports', status: 'Préparation des supports à joindre…',
+    description: 'Proposer d’ajouter au corpus les documents de liens publics (supports repérés dans l’ordre). Le professeur valide avant tout ajout.',
+    parameters: { type: 'object', properties: { links }, required: ['links'] },
+    async run(input, signal) {
+      const additions = await attach(input.links, signal, course.supports)
+      drafts.proposal = { additions }
+      return { ok: true, supports: additions.map(({ kind, title, locator }) => ({ kind, title, locator })) }
+    }
+  }, {
+    name: 'propose_plan_change', status: course.plan ? 'Préparation de l’aperçu du plan…' : 'Préparation du plan…',
+    description: course.plan
+      ? 'Préparer un aperçu du plan modifié, ou d’une seule séance, quand le professeur demande un changement. Rien n’est enregistré avant sa validation.'
+      : 'Créer le premier plan de la séquence quand le professeur demande un plan ou une séquence. Il est enregistré directement.',
+    parameters: { type: 'object', properties: {
+      instruction: { type: 'string', description: 'La demande du professeur, reformulée clairement.' },
+      ...(course.plan ? { lesson: { type: 'integer', minimum: 1, maximum: count, description: 'Numéro de la seule séance à modifier, sinon omis.' } } : {}),
+      links
+    }, required: ['instruction'] },
+    async run(input, signal) {
+      const instruction = words(input.instruction, 6000)
+      if (!instruction) throw new StudioError(400, 'Consigne manquante.')
+      const lesson = Number.isInteger(input.lesson) ? input.lesson as number : undefined
+      const draft = structuredClone(course)
+      if (lesson && !draft.plan?.lessons[lesson - 1]) throw new StudioError(400, 'Séance introuvable dans ce plan.')
+      if (lesson && draft.needsAlignment) throw new StudioError(409, 'Vérifiez d’abord le plan pour le nouveau programme.')
+      if (lesson && draft.plan?.lessons.length !== draft.profile.count) throw new StudioError(409, 'Ajustez d’abord le nombre de séances du plan.')
+      const additions = await attach(input.links, signal, draft.supports)
+      includeSources(draft, additions)
+      revise(draft, instruction, lesson ? undefined : detectProfile(instruction, draft.profile.grade))
+      const { value } = await scoped({}, () => propose(draft, { engine: 'model', signal, onEvent: options.onEvent }, lesson))
+      const plan = planSchema.parse(value)
+      validateAxes(draft.profile, plan.angles.map(a => a.axis))
+      ensureSupports(draft, plan)
+      drafts.proposal = { plan, profile: draft.profile, lesson, instruction, additions: additions.length ? additions : undefined }
+      return {
+        ok: true, saved: !course.plan, lessons: plan.lessons.map(l => l.title),
+        summary: lesson ? `Séance ${lesson} : ${plan.lessons[lesson - 1].title}` : `Problématique : ${plan.question}`
+      }
+    }
+  }]
+  if (course.documents) tools.push({
+    name: 'propose_document_edit', status: 'Préparation de la fiche modifiée…',
+    description: 'Préparer une version modifiée d’une fiche construite : teacher (professeur), student (élève) ou assessment (évaluation), éventuellement d’une seule séance. Le professeur compare et applique.',
+    parameters: { type: 'object', properties: {
+      document: { type: 'string', enum: [...docKinds] },
+      instruction: { type: 'string', description: 'La modification demandée par le professeur.' },
+      lesson: { type: 'integer', minimum: 1, maximum: count, description: 'Numéro de la séance à modifier, sinon omis.' }
+    }, required: ['document', 'instruction'] },
+    async run(input, signal) {
+      const kind = docKinds.find(k => k === input.document) as DocKind | undefined
+      const instruction = words(input.instruction, 2000)
+      if (!kind || !instruction) throw new StudioError(400, 'Précise la fiche et la modification.')
+      const lesson = Number.isInteger(input.lesson) && kind !== 'assessment' ? input.lesson as number : undefined
+      const { value } = await scoped({}, () => reviseDocument(course, kind, instruction, { engine: 'model', signal }, lesson))
+      drafts.documentDraft = { kind, text: value, instruction, lesson }
+      return { ok: true, document: kind, lesson, summary: 'Version modifiée prête, à comparer et appliquer par le professeur.' }
+    }
+  })
+  return tools
+}
+
 function describeInput(action: Action, args: Input<Action>): Fields {
   const fields: Fields = {}
   if ('id' in args) fields.course_ref = reference(args.id)
@@ -182,7 +306,7 @@ export function studioService(db: CourseStore, options: ServiceOptions = {}) {
       if (!bytes || page.format !== 'pdf') throw new StudioError(422, page.warning || 'Sélectionnez le PDF à conserver.', 'search_unavailable')
       return { title: page.title, url: page.url || url, path: await savePdf(root, workspace, page.title, bytes) }
     },
-    index_document: ({ pages }, signal) => indexDocument(pages, signal),
+    index_document: ({ pages, images }, signal) => indexDocument(pages, signal, images),
     search_supports(args, signal) {
       if (args.grade) {
         const profile = completeProfile({ grade: args.grade, ...(args.year && { year: args.year }) })
@@ -225,51 +349,26 @@ export function studioService(db: CourseStore, options: ServiceOptions = {}) {
       if (!course.plan && args.message !== course.brief) {
         course.profile = reviseProfile(course.profile, detectProfile(args.message, course.profile.grade))
       }
-      const tools: DiscussionTools = {
-        async search({ query, web, kind }) {
-          const { results, warning } = await searchSupports({
-            query, web, kind, grade: course.profile.grade, year: course.profile.year
-          }, signal)
-          return {
-            warning,
-            results: results.slice(0, 6).map(({ id, title, publisher, kind, level, url, note, date, reviewed }) => ({
-              id, title, publisher, kind, level, url, note, date, reviewed
-            }))
-          }
-        },
-        async read({ url, pageOnly }) {
-          const page = await readPage(url, signal, { ...options, pageOnly })
-          return {
-            format: page.format, title: page.title, url: page.url, warning: page.warning,
-            text: page.text.slice(0, 4500),
-            choices: page.choices?.slice(0, 12),
-            markers: page.markers?.slice(0, 20).map(({ kind, title, locator, url }) => ({ kind, title, locator, url }))
-          }
-        },
-        async propose({ instruction, lesson }) {
-          const draft = structuredClone(course)
-          if (lesson && !draft.plan?.lessons[lesson - 1]) throw new StudioError(400, 'Séance introuvable dans ce plan.')
-          if (lesson && draft.needsAlignment) throw new StudioError(409, 'Vérifiez d’abord le plan pour le nouveau programme.')
-          if (lesson && draft.plan?.lessons.length !== draft.profile.count) throw new StudioError(409, 'Ajustez d’abord le nombre de séances du plan.')
-          revise(draft, instruction, !lesson ? detectProfile(instruction, draft.profile.grade) : undefined)
-          const { value } = await propose(draft, { engine: args.engine ?? 'model', signal }, lesson)
-          signal?.throwIfAborted()
-          const plan = planSchema.parse(value)
-          validateAxes(draft.profile, plan.angles.map(a => a.axis))
-          ensureSupports(draft, plan)
-          const summary = lesson
-            ? `Aperçu prêt pour la séance ${lesson} (${plan.lessons[lesson - 1].title}).`
-            : `Aperçu du plan prêt (${plan.lessons.length} séances, problématique : ${plan.question}).`
-          return { summary, proposal: { plan, profile: draft.profile, lesson, instruction } }
-        }
-      }
+      const drafts: Drafts = {}
       const { value, ...info } = await discuss(course, args.message, {
-        engine: args.engine, signal, onEvent: options.onEvent, tools
+        engine: args.engine, signal, onEvent: options.onEvent, tools: discussionTools(course, drafts, options),
+        drafted: () => !!(drafts.proposal || drafts.documentDraft)
       }, args.document)
       signal?.throwIfAborted()
       course.messages.push({ role: 'user', text: args.message }, { role: 'assistant', text: value.text })
       const saved = await db.save(args.workspace, course, { messages: course.messages })
-      return { ...saved, ...info, ...(value.proposal ? { proposal: value.proposal } : {}) }
+      const { proposal, documentDraft } = drafts
+      if (proposal?.plan && !course.plan && !proposal.lesson) {
+        // A first plan replaces nothing: save it so the teacher lands on it.
+        includeSources(saved, proposal.additions)
+        revise(saved, undefined, proposal.profile)
+        return { ...await savePlan(db, args.workspace, saved, proposal.plan), ...info }
+      }
+      return {
+        ...saved, ...info,
+        ...(proposal && { proposal: { ...proposal, revision: saved.revision } }),
+        ...(documentDraft && { documentDraft: { ...documentDraft, revision: saved.revision } })
+      }
     },
     plan_course: (args, signal) => preparePlan(db, args, false, signal, options.onEvent),
     preview_plan: (args, signal) => preparePlan(db, args, true, signal, options.onEvent),

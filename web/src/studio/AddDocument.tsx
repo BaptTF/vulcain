@@ -2,16 +2,17 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { Check, ChevronDown, FileText, LoaderCircle, Paperclip } from 'lucide-react'
 import { getTree } from '../api'
-import { errorMessage, maxExcerptLength, media, studio, type Support } from './api'
-import { canImport, extensions, importDocument } from './importDocument'
-import { detectMarkers, type Marker } from './manual'
-import { contextText, markerSupports, readLink, supportKey, type LinkedDocument } from './linkedDocument'
+import { errorMessage, maxExcerptLength, maxSourceLength, media, studio, type Support } from './api'
+import { canImport, extensions, importDocument, pageImages } from './importDocument'
+import { detectMarkers, type Marker } from '../../../server/src/studio/markers'
+import { contextText, fitSources, markerSupports, sourceBudget, supportKey } from '../../../server/src/studio/linked'
+import { readLink, type LinkedDocument } from './linkedDocument'
 import { Modal } from './Controls'
 import type { DocumentChoice } from './DocumentMenu'
 
 const headings = { file: 'Vérifier le document', notes: 'Joindre une note', text: 'Coller un texte', link: 'Ajouter un lien', references: 'Repères du manuel' }
 type Draft = Partial<Pick<Support, 'title' | 'publisher' | 'url' | 'kind' | 'note' | 'excerpt'>> & {
-  filename?: string; pages?: string[]; scanned?: boolean
+  filename?: string; pages?: string[]; scanned?: boolean; file?: File
 }
 type Row = Marker & { selected: boolean }
 const blank: Row = { kind: 'Vidéo', title: '', locator: '', selected: true }
@@ -50,6 +51,7 @@ interface Props {
   choice: DocumentChoice
   forSelection?: boolean
   add: (supports: Support[]) => void
+  existing: Support[]
   remaining: number
   guided: boolean
   cancel: () => void
@@ -57,7 +59,7 @@ interface Props {
   error?: string
 }
 
-export function AddDocument({ workspace, choice, forSelection, add, cancel, busy = false, error, remaining, guided }: Props) {
+export function AddDocument({ workspace, choice, forSelection, add, existing, cancel, busy = false, error, remaining, guided }: Props) {
   const method = Array.isArray(choice) ? 'file' : choice
   const [input, setInput] = useState<File[] | string | undefined>(Array.isArray(choice) ? choice : undefined)
   const [problem, setProblem] = useState('')
@@ -73,7 +75,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
   const action = useRef<AbortController>()
   useEffect(() => () => action.current?.abort(), [])
   const { title = '', excerpt = '', filename, kind = method === 'link' ? 'Document' : 'Texte' } = draft
-  const markers = useMemo(() => linked?.markers ?? detectMarkers(draft.pages ?? [excerpt], linked?.page), [draft.pages, excerpt, linked])
+  const markers = useMemo(() => linked?.markers ?? detectMarkers(draft.pages ?? [excerpt], linked?.page, maxSourceLength), [draft.pages, excerpt, linked])
   const review = (items: Marker[]) => {
     setProblem('')
     setRows(items.map((item, i) => ({ ...item, selected: i < remaining })))
@@ -99,7 +101,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
     importDocument(input, workspace, signal, text => { if (!signal.aborted) setStatus(text) }).then(doc => {
       if (signal.aborted) return
       setPrint(!(doc.scanned || /\.pdf$/i.test(filename ?? '')))
-      setDraft({ ...doc, filename })
+      setDraft({ ...doc, filename, file: /\.(pdf|jpe?g|png|webp)$/i.test(doc.file.name) ? doc.file : undefined })
     }).catch(e => {
       if (signal.aborted) return
       setPrint(true)
@@ -136,7 +138,9 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
         const result = await studio('save_pdf', { workspace, url: target, confirmed: true }, signal)
         if (!signal.aborted) setSaved(result.path)
       } else if (operation === 'index') {
-        const { items } = await studio('index_document', { pages: samples(draft) }, signal)
+        const images = draft.file ? await pageImages(draft.file, signal, status => { if (!signal.aborted) setStatus(status) }) : undefined
+        setStatus('Repérage des supports…')
+        const { items } = await studio('index_document', { pages: samples(draft), images }, signal)
         if (!signal.aborted) review(items.map(({ kind, title, page, printed }) => ({
           kind, title, locator: printed ? `p. ${printed}` : draft.pages?.length ? `Page ${linked?.page ?? page}` : ''
         })))
@@ -166,7 +170,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
       return setProblem('Utilisez une adresse http ou https sans identifiants.')
     }
     const resource = linked?.url || address || undefined
-    if (rows) return add(markerSupports(selected, title.trim() || source, resource, address || undefined))
+    if (rows) return add(fitSources(markerSupports(selected, title.trim() || source, resource, address || undefined), existing))
     if (method === 'link' && !linkOnly && !linked && !excerpt.trim()) {
       if (url?.protocol !== 'https:') return setProblem('La lecture nécessite une adresse HTTPS. Vous pouvez aussi garder le lien seul.')
       return void request('read')
@@ -177,7 +181,7 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
       url: resource, sourceUrl: resource !== address ? address || undefined : undefined,
       locator: linked?.page ? `Page ${linked.page}` : undefined,
       excerpt: contextOnly ? undefined : excerpt.trim() || undefined,
-      sourceText: contextOnly && excerpt.trim() ? contextText(excerpt.trim(), draft.pages) : undefined,
+      sourceText: contextOnly && excerpt.trim() ? contextText(excerpt.trim(), draft.pages, sourceBudget(existing)) || undefined : undefined,
       note: draft.note?.trim() || 'Support ajouté par le professeur.'
     }])
   }
@@ -248,7 +252,9 @@ export function AddDocument({ workspace, choice, forSelection, add, cancel, busy
               <button className="secondary" type="button" disabled={busy} onClick={() => review(markers)}>Voir les repères détectés</button>
             </>}
             {!guided && !!excerpt.trim() && <>
-              <p className="subtle">Le repérage envoie au modèle des passages du texte ci-dessous (50 000 caractères maximum), pas le fichier. Retirez les données personnelles.</p>
+              <p className="subtle">{draft.file
+                ? 'Le repérage envoie au modèle le texte reconnu et une image de chaque page (24 maximum), pour lire la mise en page. Retirez les données personnelles.'
+                : 'Le repérage envoie au modèle des passages du texte ci-dessous (50 000 caractères maximum), pas le fichier. Retirez les données personnelles.'}</p>
               <button className="secondary" type="button" disabled={busy} onClick={() => void request('index')}>Repérer les supports avec l’IA</button>
             </>}
             <button className="ghost" type="button" disabled={busy} onClick={() => { setRows([blank]); setProblem('') }}>Saisir les repères</button>

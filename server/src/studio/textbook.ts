@@ -113,13 +113,19 @@ function section(doc: Document, page: Page) {
   return { text: `${page.locator} · ${page.title}\n${text}`, markers }
 }
 
+/** A known publisher page whose structure could not be read: the caller falls back to plain page reading and says so. */
+export class UnrecognizedTextbook extends Error {}
+
 export async function readTextbook(url: URL, html: string, title: string, download: Reader, signal: AbortSignal): Promise<PublicPage | undefined> {
   const viewer = publication(url)
   if (!viewer && url.origin !== publisher) return
   try {
     const doc = parseDocument(html)
     const book = viewer ? await catalogue(viewer, title, download) : contents(doc)
-    if (!book) return
+    if (!book) {
+      if (viewer) return
+      throw new UnrecognizedTextbook()
+    }
     const units = chapters(book)
     const unit = units.find(c => c.pages.some(p => p.path === url.pathname))
     if (!unit) {
@@ -141,7 +147,7 @@ export async function readTextbook(url: URL, html: string, title: string, downlo
       signal.throwIfAborted()
       for (const part of batch) if (part) parts.push(part)
     }
-    if (!parts.length) return
+    if (!parts.length) throw new UnrecognizedTextbook()
     return {
       format: 'chapter', title: pages.length > 1 ? unit.title : title, text: parts.map(p => p.text).join('\n\n').slice(0, 50000),
       markers: parts.flatMap(p => p.markers).slice(0, 48),
@@ -149,5 +155,6 @@ export async function readTextbook(url: URL, html: string, title: string, downlo
     }
   } catch {
     signal.throwIfAborted()
+    if (!viewer) throw new UnrecognizedTextbook()
   }
 }

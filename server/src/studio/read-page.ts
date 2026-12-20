@@ -5,7 +5,7 @@ import { pdfPage } from './materials.js'
 import { publicLink, reader, type Reader } from './public-file.js'
 import { renderPage, type Browser } from './render-page.js'
 import { StudioError } from './store.js'
-import { readTextbook } from './textbook.js'
+import { readTextbook, UnrecognizedTextbook } from './textbook.js'
 
 const unavailable = 'Impossible de lire ce lien public. Vérifiez l’adresse, essayez la page de l’éditeur ou joignez un fichier.'
 const skip = new Set(['script', 'style', 'svg', 'noscript', 'nav', 'footer', 'form', 'button', 'template'])
@@ -131,7 +131,10 @@ async function resolveLink(url: URL, download: Reader, signal: AbortSignal, opti
         if (!resource.html) throw new Error()
         return page
       }
-      const book = await readTextbook(resource.url, resource.html, title, download, signal)
+      const book = await readTextbook(resource.url, resource.html, title, download, signal).catch(error => {
+        if (!(error instanceof UnrecognizedTextbook)) throw error
+        page.warning = 'Structure du manuel non reconnue : lecture simplifiée de la page. Vérifiez les supports repérés.'
+      })
       if (book) return book
       if (!rendered && !choices.length && options.browser?.baseUrl && /<script\b/i.test(resource.html) &&
         (text.length < 250 || /(?:télécharger|download|\bpdf\b|enable javascript)/i.test(resource.html))) {
